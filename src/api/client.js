@@ -1,0 +1,67 @@
+async function request(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    ...options,
+  })
+
+  if (res.status === 204) return null
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Request failed: ${res.status}`)
+  }
+
+  return res.json()
+}
+
+export const studentsApi = {
+  list: (search) => {
+    const params = search ? `?search=${encodeURIComponent(search)}` : ''
+    return request(`/api/students${params}`)
+  },
+  get: (id) => request(`/api/students/${id}`),
+  create: (data) => request('/api/students', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) => request(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id) => request(`/api/students/${id}`, { method: 'DELETE' }),
+}
+
+export const lessonsApi = {
+  list: (studentId) => request(`/api/students/${studentId}/lessons`),
+  create: (studentId, data) =>
+    request(`/api/students/${studentId}/lessons`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) => request(`/api/lessons/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id) => request(`/api/lessons/${id}`, { method: 'DELETE' }),
+}
+
+export const paymentsApi = {
+  list: (studentId, year) => request(`/api/students/${studentId}/payments?year=${year}`),
+  update: (studentId, year, month, week, data) =>
+    request(`/api/students/${studentId}/payments/${year}/${month}/${week}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  updateTravelFee: (studentId, year, month, data) =>
+    request(`/api/students/${studentId}/travel-fees/${year}/${month}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+}
+
+export const lessonPlansApi = {
+  get: (studentId) => request(`/api/students/${studentId}/lesson-plan`),
+  save: (studentId, data) =>
+    request(`/api/students/${studentId}/lesson-plan`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  delete: (studentId) =>
+    request(`/api/students/${studentId}/lesson-plan`, { method: 'DELETE' }),
+}
+
+export const notesApi = {
+  list: (studentId) => request(`/api/students/${studentId}/notes`),
+  create: (studentId, data) =>
+    request(`/api/students/${studentId}/notes`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) => request(`/api/notes/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id) => request(`/api/notes/${id}`, { method: 'DELETE' }),
+}

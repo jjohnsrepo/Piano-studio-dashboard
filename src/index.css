@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #FAF8F5;
+  --color-charcoal: #2C2C2C;
+  --color-walnut: #6B3A2A;
+  --color-walnut-dark: #523020;
+  --color-walnut-light: #8B5A4A;
+  --color-paid: #2D6A4F;
+  --color-unpaid: #C1666B;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: var(--color-cream);
+  color: var(--color-charcoal);
+  min-height: 100vh;
+}

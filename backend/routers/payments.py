@@ -1,0 +1,271 @@
+import uuid
+
+from fastapi import APIRouter, HTTPException, Query
+
+from database import MONTHS, get_connection, weeks_for_month
+from schemas import (
+    MonthPaymentsResponse,
+    PaymentUpdate,
+    PaymentWeekResponse,
+    TravelFeeResponse,
+)
+
+router = APIRouter(tags=["payments"])
+
+
+def row_to_week(row, week_meta: dict) -> PaymentWeekResponse:
+    if row is None:
+        return PaymentWeekResponse(
+            id=None,
+            week=week_meta["week"],
+            week_start=week_meta["week_start"],
+            label=week_meta["label"],
+            paid=False,
+            paid_date=None,
+            amount=None,
+            notes=None,
+        )
+    return PaymentWeekResponse(
+        id=row["id"],
+        week=row["week"],
+        week_start=week_meta["week_start"],
+        label=week_meta["label"],
+        paid=bool(row["paid"]),
+        paid_date=row["paid_date"],
+        amount=row["amount"],
+        notes=row["notes"],
+    )
+
+
+def row_to_travel_fee(row) -> TravelFeeResponse:
+    if row is None:
+        return TravelFeeResponse(
+            id=None,
+            paid=False,
+            paid_date=None,
+            amount=None,
+            notes=None,
+        )
+    return TravelFeeResponse(
+        id=row["id"],
+        paid=bool(row["paid"]),
+        paid_date=row["paid_date"],
+        amount=row["amount"],
+        notes=row["notes"],
+    )
+
+
+def ensure_student_exists(conn, student_id: str) -> None:
+    row = conn.execute("SELECT id FROM students WHERE id = ?", (student_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+
+def valid_week_for_month(year: int, month: str, week: int) -> dict:
+    if month not in MONTHS:
+        raise HTTPException(status_code=400, detail="Invalid month")
+    week_defs = weeks_for_month(year, month)
+    week_meta = next((w for w in week_defs if w["week"] == week), None)
+    if week_meta is None:
+        raise HTTPException(status_code=400, detail="Invalid week for month")
+    return week_meta
+
+
+def find_payment_row(conn, student_id: str, year: int, month: str, week_meta: dict):
+    row = conn.execute(
+        """SELECT * FROM payments
+           WHERE student_id = ? AND week_start = ?""",
+        (student_id, week_meta["week_start"]),
+    ).fetchone()
+    if row:
+        return row
+    return conn.execute(
+        """SELECT * FROM payments
+           WHERE student_id = ? AND year = ? AND month = ? AND week = ?""",
+        (student_id, year, month, week_meta["week"]),
+    ).fetchone()
+
+
+@router.get(
+    "/api/students/{student_id}/payments",
+    response_model=list[MonthPaymentsResponse],
+)
+def list_payments(student_id: str, year: int = Query(...)):
+    with get_connection() as conn:
+        ensure_student_exists(conn, student_id)
+        student = conn.execute(
+            "SELECT out_of_teaching_range FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        out_of_range = bool(student["out_of_teaching_range"])
+
+        rows = conn.execute(
+            "SELECT * FROM payments WHERE student_id = ? AND year = ?",
+            (student_id, year),
+        ).fetchall()
+
+        travel_rows = []
+        if out_of_range:
+            travel_rows = conn.execute(
+                "SELECT * FROM travel_fees WHERE student_id = ? AND year = ?",
+                (student_id, year),
+            ).fetchall()
+
+    by_week_start = {r["week_start"]: r for r in rows if r["week_start"]}
+    by_legacy = {(r["month"], r["week"]): r for r in rows if not r["week_start"]}
+    travel_by_month = {r["month"]: r for r in travel_rows}
+    result = []
+
+    for month in MONTHS:
+        week_defs = weeks_for_month(year, month)
+        weeks = []
+        for week_def in week_defs:
+            row = by_week_start.get(week_def["week_start"])
+            if row is None:
+                row = by_legacy.get((month, week_def["week"]))
+            weeks.append(row_to_week(row, week_def))
+
+        paid_count = sum(1 for week in weeks if week.paid)
+        travel_fee = (
+            row_to_travel_fee(travel_by_month.get(month)) if out_of_range else None
+        )
+        result.append(
+            MonthPaymentsResponse(
+                month=month,
+                weeks=weeks,
+                paid_count=paid_count,
+                total_weeks=len(weeks),
+                travel_fee=travel_fee,
+            )
+        )
+
+    return result
+
+
+@router.put(
+    "/api/students/{student_id}/payments/{year}/{month}/{week}",
+    response_model=PaymentWeekResponse,
+)
+def upsert_payment(
+    student_id: str,
+    year: int,
+    month: str,
+    week: int,
+    body: PaymentUpdate,
+):
+    week_meta = valid_week_for_month(year, month, week)
+
+    with get_connection() as conn:
+        ensure_student_exists(conn, student_id)
+        existing = find_payment_row(conn, student_id, year, month, week_meta)
+
+        paid_int = 1 if body.paid else 0
+
+        if existing:
+            conn.execute(
+                """UPDATE payments
+                   SET paid = ?, paid_date = ?, amount = ?, notes = ?,
+                       week_start = ?, week = ?, month = ?, year = ?
+                   WHERE id = ?""",
+                (
+                    paid_int,
+                    body.paid_date,
+                    body.amount,
+                    body.notes,
+                    week_meta["week_start"],
+                    week_meta["week"],
+                    month,
+                    year,
+                    existing["id"],
+                ),
+            )
+            payment_id = existing["id"]
+        else:
+            payment_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO payments (
+                       id, student_id, year, month, week, week_start,
+                       paid, paid_date, amount, notes
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    payment_id,
+                    student_id,
+                    year,
+                    month,
+                    week_meta["week"],
+                    week_meta["week_start"],
+                    paid_int,
+                    body.paid_date,
+                    body.amount,
+                    body.notes,
+                ),
+            )
+
+        conn.commit()
+        row = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+
+    return row_to_week(row, week_meta)
+
+
+@router.put(
+    "/api/students/{student_id}/travel-fees/{year}/{month}",
+    response_model=TravelFeeResponse,
+)
+def upsert_travel_fee(
+    student_id: str,
+    year: int,
+    month: str,
+    body: PaymentUpdate,
+):
+    if month not in MONTHS:
+        raise HTTPException(status_code=400, detail="Invalid month")
+
+    with get_connection() as conn:
+        ensure_student_exists(conn, student_id)
+        student = conn.execute(
+            "SELECT out_of_teaching_range FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        if not student or not student["out_of_teaching_range"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Student is not marked out of teaching range",
+            )
+
+        existing = conn.execute(
+            """SELECT * FROM travel_fees
+               WHERE student_id = ? AND year = ? AND month = ?""",
+            (student_id, year, month),
+        ).fetchone()
+
+        paid_int = 1 if body.paid else 0
+
+        if existing:
+            conn.execute(
+                """UPDATE travel_fees SET paid = ?, paid_date = ?, amount = ?, notes = ?
+                   WHERE id = ?""",
+                (paid_int, body.paid_date, body.amount, body.notes, existing["id"]),
+            )
+            fee_id = existing["id"]
+        else:
+            fee_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO travel_fees (
+                       id, student_id, year, month, paid, paid_date, amount, notes
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    fee_id,
+                    student_id,
+                    year,
+                    month,
+                    paid_int,
+                    body.paid_date,
+                    body.amount,
+                    body.notes,
+                ),
+            )
+
+        conn.commit()
+        row = conn.execute("SELECT * FROM travel_fees WHERE id = ?", (fee_id,)).fetchone()
+
+    return row_to_travel_fee(row)

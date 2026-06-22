@@ -1,0 +1,68 @@
+# Dependencies
+node_modules/
+
+# Frontend build output (regenerate with: npm run build)
+dist/
+dist-ssr/
+
+# Local env files — never commit secrets
+.env
+.env.*
+!.env.example
+
+# Vite / tooling
+*.local
+.vite/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Python virtual environments
+backend/.venv/
+backend/venv/
+.venv/
+venv/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.eggs/
+
+# Local SQLite — studio.db is committed for private-repo sync across devices.
+# Keep this repository private; the database contains student PII.
+backend/data/*
+!backend/data/studio.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor / IDE (optional local settings)
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Cursor local state (plans, agent cache — not needed in repo)
+.cursor/
