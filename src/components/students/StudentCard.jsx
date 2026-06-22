@@ -14,12 +14,12 @@ export default function StudentCard({ student, onDelete }) {
           <h3 className="font-semibold text-charcoal text-lg">{student.name}</h3>
           <span
             className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-              student.current_week_paid
-                ? 'bg-paid/10 text-paid'
-                : 'bg-unpaid/10 text-unpaid'
+              student.has_overdue_payments
+                ? 'bg-unpaid/10 text-unpaid'
+                : 'bg-paid/10 text-paid'
             }`}
           >
-            {student.current_week_paid ? 'No overdue payments' : 'Payment overdue'}
+            {student.has_overdue_payments ? 'Payment overdue' : 'No overdue payments'}
           </span>
         </div>
         <div className="text-sm text-charcoal/60 mt-1 flex flex-wrap gap-x-4 gap-y-1">

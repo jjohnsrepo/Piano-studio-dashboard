@@ -2,6 +2,7 @@ import calendar
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Optional
 
 DATA_DIR = Path(__file__).parent / "data"
 DB_PATH = DATA_DIR / "studio.db"
@@ -63,6 +64,52 @@ def weeks_for_month(year: int, month_name: str) -> list[dict]:
 
 def weeks_for_year(year: int) -> int:
     return sum(len(weeks_for_month(year, month)) for month in MONTHS)
+
+
+def due_weeks_up_to(
+    first_lesson_date: Optional[str],
+    through: Optional[date] = None,
+) -> list[tuple[int, str, dict]]:
+    """Billing weeks from the student's first lesson through the current week (inclusive)."""
+    if not first_lesson_date:
+        return []
+
+    start = date.fromisoformat(first_lesson_date)
+    first_week_start = start - timedelta(days=start.weekday())
+    today = through or date.today()
+    current_week_start = today - timedelta(days=today.weekday())
+
+    result: list[tuple[int, str, dict]] = []
+    for year in range(first_week_start.year, today.year + 1):
+        for month in MONTHS:
+            month_num = MONTH_INDEX[month]
+            if year == first_week_start.year and month_num < first_week_start.month:
+                continue
+            if year == today.year and month_num > today.month:
+                continue
+            for week_def in weeks_for_month(year, month):
+                week_start = date.fromisoformat(week_def["week_start"])
+                if week_start < first_week_start:
+                    continue
+                if week_start > current_week_start:
+                    continue
+                result.append((year, month, week_def))
+    return result
+
+
+def is_week_paid(conn, student_id: str, year: int, month: str, week_meta: dict) -> bool:
+    row = conn.execute(
+        "SELECT paid FROM payments WHERE student_id = ? AND week_start = ?",
+        (student_id, week_meta["week_start"]),
+    ).fetchone()
+    if row is not None:
+        return bool(row["paid"])
+    row = conn.execute(
+        """SELECT paid FROM payments
+           WHERE student_id = ? AND year = ? AND month = ? AND week = ?""",
+        (student_id, year, month, week_meta["week"]),
+    ).fetchone()
+    return bool(row and row["paid"])
 
 
 def _migrate_payments_table(conn: sqlite3.Connection) -> None:

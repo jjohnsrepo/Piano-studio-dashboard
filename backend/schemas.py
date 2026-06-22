@@ -34,7 +34,7 @@ class StudentResponse(BaseModel):
     rate: Optional[float] = None
     lesson_length: Optional[int] = None
     out_of_teaching_range: bool = False
-    current_week_paid: bool = False
+    has_overdue_payments: bool = False
 
 
 class LessonCreate(BaseModel):

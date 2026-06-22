@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from database import MONTHS, get_connection, weeks_for_month
+from database import due_weeks_up_to, get_connection, is_week_paid
 from schemas import StudentCreate, StudentResponse, StudentUpdate
 
 router = APIRouter(prefix="/api/students", tags=["students"])
@@ -43,37 +43,21 @@ def compute_next_lesson_date(
     return next_date.isoformat()
 
 
-def current_week_start() -> date:
-    today = date.today()
-    return today - timedelta(days=today.weekday())
-
-
-def compute_current_week_paid(conn, student_id: str) -> bool:
-    ws = current_week_start()
-    week_start = ws.isoformat()
-    row = conn.execute(
-        "SELECT paid FROM payments WHERE student_id = ? AND week_start = ?",
-        (student_id, week_start),
-    ).fetchone()
-    if row is not None:
-        return bool(row["paid"])
-    month_name = MONTHS[ws.month - 1]
-    weeks = weeks_for_month(ws.year, month_name)
-    week_meta = next((w for w in weeks if w["week_start"] == week_start), None)
-    if not week_meta:
-        return False
-    row = conn.execute(
-        """SELECT paid FROM payments
-           WHERE student_id = ? AND year = ? AND month = ? AND week = ?""",
-        (student_id, ws.year, month_name, week_meta["week"]),
-    ).fetchone()
-    return bool(row and row["paid"])
+def compute_has_overdue_payments(
+    conn,
+    student_id: str,
+    first_lesson_date: Optional[str],
+) -> bool:
+    for year, month, week_def in due_weeks_up_to(first_lesson_date):
+        if not is_week_paid(conn, student_id, year, month, week_def):
+            return True
+    return False
 
 
 def row_to_student(
     row,
     next_lesson_date: Optional[str] = None,
-    current_week_paid: Optional[bool] = None,
+    has_overdue_payments: Optional[bool] = None,
 ) -> StudentResponse:
     return StudentResponse(
         id=row["id"],
@@ -85,7 +69,7 @@ def row_to_student(
         rate=row["rate"],
         lesson_length=row["lesson_length"],
         out_of_teaching_range=bool(row["out_of_teaching_range"]),
-        current_week_paid=current_week_paid if current_week_paid is not None else False,
+        has_overdue_payments=has_overdue_payments if has_overdue_payments is not None else False,
     )
 
 
@@ -105,7 +89,7 @@ def list_students(search: Optional[str] = Query(None)):
             row_to_student(
                 r,
                 compute_next_lesson_date(conn, r["id"], r["first_lesson_date"]),
-                compute_current_week_paid(conn, r["id"]),
+                compute_has_overdue_payments(conn, r["id"], r["first_lesson_date"]),
             )
             for r in rows
         ]
@@ -143,7 +127,7 @@ def create_student(body: StudentCreate):
         return row_to_student(
             row,
             compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_current_week_paid(conn, student_id),
+            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
         )
 
 
@@ -156,7 +140,7 @@ def get_student(student_id: str):
         return row_to_student(
             row,
             compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_current_week_paid(conn, student_id),
+            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
         )
 
 
@@ -207,7 +191,7 @@ def update_student(student_id: str, body: StudentUpdate):
         return row_to_student(
             row,
             compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_current_week_paid(conn, student_id),
+            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
         )
 
 
