@@ -21,3 +21,15 @@ export function todayISO() {
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
 }
+
+export function mondayOfWeekISO(input) {
+  const d = new Date(input)
+  const local = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  const day = local.getDay()
+  const diff = day === 0 ? -6 : 1 - day
+  local.setDate(local.getDate() + diff)
+  const y = local.getFullYear()
+  const m = String(local.getMonth() + 1).padStart(2, '0')
+  const dd = String(local.getDate()).padStart(2, '0')
+  return `${y}-${m}-${dd}`
+}

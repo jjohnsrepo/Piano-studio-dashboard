@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { paymentsApi, studentsApi } from '../api/client'
 import AppLayout, { ErrorState, LoadingState } from '../components/layout/AppLayout'
@@ -6,7 +6,7 @@ import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
-import { todayISO } from '../lib/constants'
+import { mondayOfWeekISO, todayISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
 
 function StudentBillingInfo({ student, studentId, onSaved }) {
@@ -164,12 +164,19 @@ function TravelFeeRow({ travelFee, month, studentId, year, onUpdate }) {
   )
 }
 
-function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount }) {
+function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount, isCurrentWeek }) {
   const [expanded, setExpanded] = useState(false)
   const [paidDate, setPaidDate] = useState(week.paid_date || '')
   const [amount, setAmount] = useState(week.amount ?? defaultAmount ?? '')
   const [notes, setNotes] = useState(week.notes || '')
   const [saving, setSaving] = useState(false)
+  const rowRef = useRef(null)
+
+  useEffect(() => {
+    if (isCurrentWeek && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [isCurrentWeek])
 
   async function togglePaid() {
     const newPaid = !week.paid
@@ -206,9 +213,10 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount 
 
   return (
     <div
+      ref={rowRef}
       className={`rounded-lg border p-3 transition-colors ${
-        week.paid ? 'bg-paid/5 border-paid/20' : 'bg-unpaid/5 border-unpaid/20'
-      }`}
+        isCurrentWeek ? 'ring-2 ring-walnut ring-offset-1' : ''
+      } ${week.paid ? 'bg-paid/5 border-paid/20' : 'bg-unpaid/5 border-unpaid/20'}`}
     >
       <div className="flex items-center gap-3">
         <label className="flex items-center gap-3 flex-1 cursor-pointer min-h-[44px]">
@@ -218,8 +226,13 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount 
             onChange={togglePaid}
             className="w-5 h-5 accent-walnut cursor-pointer"
           />
-          <span className={`text-sm font-medium ${week.paid ? 'text-paid' : 'text-charcoal'}`}>
+          <span className={`text-sm font-medium flex items-center gap-2 ${week.paid ? 'text-paid' : 'text-charcoal'}`}>
             {week.label}
+            {isCurrentWeek && (
+              <span className="text-xs font-semibold text-walnut bg-walnut/10 rounded-full px-2 py-0.5">
+                This week
+              </span>
+            )}
           </span>
         </label>
         <button
@@ -266,8 +279,8 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount 
   )
 }
 
-function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount }) {
-  const [expanded, setExpanded] = useState(false)
+function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount, isCurrentMonth, currentWeekStart }) {
+  const [expanded, setExpanded] = useState(isCurrentMonth)
   const hasTravelFee = monthData.travel_fee != null
   const travelPaid = !hasTravelFee || monthData.travel_fee.paid
   const allWeeksPaid = monthData.paid_count === monthData.total_weeks
@@ -284,7 +297,14 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
         }`}
         aria-expanded={expanded}
       >
-        <span className="font-medium text-charcoal flex-1">{monthData.month}</span>
+        <span className="font-medium text-charcoal flex-1 flex items-center gap-2">
+          {monthData.month}
+          {isCurrentMonth && (
+            <span className="text-xs font-semibold text-walnut bg-walnut/10 rounded-full px-2 py-0.5">
+              Current
+            </span>
+          )}
+        </span>
         <span className="text-sm text-charcoal/50">
           {monthData.paid_count} / {monthData.total_weeks} weeks paid
           {hasTravelFee && (monthData.travel_fee.paid ? ' · travel paid' : ' · travel due')}
@@ -312,6 +332,7 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
               year={year}
               onUpdate={(updated) => onWeekUpdate(monthData.month, updated)}
               defaultAmount={defaultAmount}
+              isCurrentWeek={week.week_start === currentWeekStart}
             />
           ))}
         </div>
@@ -323,7 +344,9 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
 export default function PaymentDashboardPage() {
   const { id } = useParams()
   const { student, reload: reloadStudent } = useStudent(id)
-  const currentYear = new Date().getFullYear()
+  const now = new Date()
+  const currentYear = now.getFullYear()
+  const currentWeekStart = mondayOfWeekISO(now)
   const [year, setYear] = useState(currentYear)
   const [months, setMonths] = useState([])
   const [loading, setLoading] = useState(true)
@@ -445,6 +468,11 @@ export default function PaymentDashboardPage() {
               onWeekUpdate={handleWeekUpdate}
               onTravelFeeUpdate={handleTravelFeeUpdate}
               defaultAmount={student?.rate ?? null}
+              isCurrentMonth={
+                year === currentYear &&
+                monthData.weeks.some((w) => w.week_start === currentWeekStart)
+              }
+              currentWeekStart={currentWeekStart}
             />
           ))}
         </div>
