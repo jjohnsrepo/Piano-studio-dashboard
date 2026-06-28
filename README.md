@@ -136,6 +136,46 @@ uvicorn main:app --port 8000
 
 Open **http://127.0.0.1:8000** — FastAPI serves both the built React app and the API.
 
+## Run with Docker
+
+The published image bundles the built frontend and the API into a single container.
+
+### For users (just run it)
+
+You only need [Docker](https://docs.docker.com/get-docker/) and the `docker-compose.yml` file — no source code required:
+
+```bash
+docker compose up -d
+```
+
+Then open **http://localhost:8000**.
+
+This pulls the prebuilt image `johnsonj2026/piano-studio` from Docker Hub and starts it. Your data is stored in a named Docker volume (`piano-data`) and persists across restarts and upgrades.
+
+Common commands:
+
+```bash
+docker compose logs -f     # view server logs
+docker compose down        # stop and remove the container (data is kept)
+docker compose pull        # fetch the latest published image
+docker compose up -d       # restart with the updated image
+```
+
+### For the maintainer (publish a new version)
+
+Build a multi-platform image (works on both Intel/AMD and Apple Silicon machines) and push it to Docker Hub:
+
+```bash
+docker login
+
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t johnsonj2026/piano-studio:latest \
+  --push .
+```
+
+Users then get the new version with `docker compose pull && docker compose up -d`.
+
 ## Database
 
 Data is stored locally in `backend/data/studio.db`. To back up, stop the server and copy the file:

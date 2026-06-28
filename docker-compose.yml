@@ -1,0 +1,12 @@
+services:
+  app:
+    image: johnsonj2026/piano-studio:latest
+    container_name: piano-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - piano-data:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  piano-data:
