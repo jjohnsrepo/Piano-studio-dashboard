@@ -40,10 +40,9 @@ __pycache__/
 *.egg-info/
 .eggs/
 
-# Local SQLite — studio.db is committed for private-repo sync across devices.
-# Keep this repository private; the database contains student PII.
+# Local SQLite — never commit; contains student PII. Created on first run.
 backend/data/*
-!backend/data/studio.db
+!backend/data/.gitkeep
 *.db-journal
 *.db-wal
 *.db-shm
