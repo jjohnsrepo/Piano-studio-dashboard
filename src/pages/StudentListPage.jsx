@@ -20,9 +20,14 @@ export default function StudentListPage() {
     s.name.toLowerCase().includes(search.toLowerCase())
   )
 
-  const lessonsThisWeek = students.filter(
+  const studentsThisWeek = students.filter(
     (s) => s.next_lesson_date && isThisWeek(s.next_lesson_date)
-  ).length
+  )
+  const lessonsThisWeek = studentsThisWeek.length
+  const incomeThisWeek = studentsThisWeek.reduce(
+    (sum, s) => sum + (s.rate != null ? Number(s.rate) : 0),
+    0
+  )
 
   async function handleDelete() {
     if (!deleteTarget) return
@@ -47,6 +52,12 @@ export default function StudentListPage() {
           {!loading && !error && (
             <p className="text-walnut text-sm font-medium mt-1">
               {lessonsThisWeek} lesson{lessonsThisWeek === 1 ? '' : 's'} scheduled this week
+              {lessonsThisWeek > 0 && (
+                <span className="text-charcoal/70 font-normal">
+                  {' '}
+                  · ${incomeThisWeek.toFixed(2)} estimated income
+                </span>
+              )}
             </p>
           )}
         </div>
