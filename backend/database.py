@@ -248,7 +248,8 @@ def _migrate_student_billing_fields(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE students ADD COLUMN out_of_teaching_range INTEGER NOT NULL DEFAULT 0"
         )
-
+    if "travel_fee_amount" not in cols:
+        conn.execute("ALTER TABLE students ADD COLUMN travel_fee_amount REAL")
 
 def _migrate_travel_fees_table(conn: sqlite3.Connection) -> None:
     tables = {

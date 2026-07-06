@@ -1,9 +1,12 @@
 import { Link } from 'react-router-dom'
 import Card from '../ui/Card'
 import Button from '../ui/Button'
-import { formatDate } from '../../lib/constants'
+import { formatDate, isThisWeek } from '../../lib/constants'
 
 export default function StudentCard({ student, onDelete }) {
+  const lessonThisWeek =
+    student.next_lesson_date && isThisWeek(student.next_lesson_date)
+
   return (
     <Card hoverable className="flex items-start justify-between gap-4">
       <Link
@@ -24,8 +27,13 @@ export default function StudentCard({ student, onDelete }) {
         </div>
         <div className="text-sm text-charcoal/60 mt-1 flex flex-wrap gap-x-4 gap-y-1">
           {student.next_lesson_date && (
-            <span className="text-walnut font-medium">
+            <span className="text-walnut font-medium flex items-center gap-2 flex-wrap">
               Next lesson: {formatDate(student.next_lesson_date)}
+              {lessonThisWeek && (
+                <span className="text-xs font-semibold text-walnut bg-walnut/10 rounded-full px-2 py-0.5">
+                  This week
+                </span>
+              )}
             </span>
           )}
           {student.age != null && <span>Age {student.age}</span>}

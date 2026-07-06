@@ -14,12 +14,16 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
   const [rate, setRate] = useState('')
   const [lessonLength, setLessonLength] = useState('')
   const [outOfTeachingRange, setOutOfTeachingRange] = useState(false)
+  const [travelFeeAmount, setTravelFeeAmount] = useState('')
   const [saving, setSaving] = useState(false)
 
   function startEditing() {
     setRate(student.rate != null ? String(student.rate) : '')
     setLessonLength(student.lesson_length != null ? String(student.lesson_length) : '')
     setOutOfTeachingRange(Boolean(student.out_of_teaching_range))
+    setTravelFeeAmount(
+      student.travel_fee_amount != null ? String(student.travel_fee_amount) : ''
+    )
     setEditing(true)
   }
 
@@ -31,6 +35,10 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
         rate: rate !== '' ? parseFloat(rate) : null,
         lesson_length: lessonLength !== '' ? parseInt(lessonLength, 10) : null,
         out_of_teaching_range: outOfTeachingRange,
+        travel_fee_amount:
+          outOfTeachingRange && travelFeeAmount !== ''
+            ? parseFloat(travelFeeAmount)
+            : null,
       })
       setEditing(false)
       onSaved()
@@ -89,6 +97,18 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
             />
             <span className="text-sm text-charcoal">Out of teaching range</span>
           </label>
+          {outOfTeachingRange && (
+            <Input
+              id="student-travel-fee"
+              label="Travel fee ($ per month)"
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="0.00"
+              value={travelFeeAmount}
+              onChange={(e) => setTravelFeeAmount(e.target.value)}
+            />
+          )}
           <div className="flex gap-2 justify-end">
             <Button type="button" variant="secondary" onClick={() => setEditing(false)} disabled={saving}>
               Cancel
@@ -121,20 +141,34 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
               {student.out_of_teaching_range ? 'Yes — monthly travel fee applies' : 'No'}
             </dd>
           </div>
+          {student.out_of_teaching_range && (
+            <div className="sm:col-span-2">
+              <dt className="text-charcoal/50 mb-1">Travel Fee</dt>
+              <dd className="font-medium text-lg text-charcoal">
+                {student.travel_fee_amount != null
+                  ? `$${Number(student.travel_fee_amount).toFixed(2)}`
+                  : '—'}
+                {student.travel_fee_amount != null && (
+                  <span className="text-sm font-normal text-charcoal/50"> / month</span>
+                )}
+              </dd>
+            </div>
+          )}
         </dl>
       )}
     </Card>
   )
 }
 
-function TravelFeeRow({ travelFee, month, studentId, year, onUpdate }) {
+function TravelFeeRow({ travelFee, month, studentId, year, onUpdate, defaultAmount }) {
   async function togglePaid() {
     const newPaid = !travelFee.paid
+    const amount = travelFee.amount ?? defaultAmount ?? null
     try {
       const updated = await paymentsApi.updateTravelFee(studentId, year, month, {
         paid: newPaid,
         paid_date: newPaid ? todayISO() : travelFee.paid_date || null,
-        amount: travelFee.amount,
+        amount,
         notes: travelFee.notes,
       })
       onUpdate(updated)
@@ -142,6 +176,8 @@ function TravelFeeRow({ travelFee, month, studentId, year, onUpdate }) {
       alert(err.message)
     }
   }
+
+  const displayAmount = travelFee.amount ?? defaultAmount
 
   return (
     <div
@@ -158,6 +194,11 @@ function TravelFeeRow({ travelFee, month, studentId, year, onUpdate }) {
         />
         <span className={`text-sm font-medium ${travelFee.paid ? 'text-paid' : 'text-charcoal'}`}>
           Monthly travel fee paid
+          {displayAmount != null && (
+            <span className="text-charcoal/60 font-normal">
+              {' '}(${Number(displayAmount).toFixed(2)})
+            </span>
+          )}
         </span>
       </label>
     </div>
@@ -279,7 +320,7 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
   )
 }
 
-function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount, isCurrentMonth, currentWeekStart }) {
+function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount, defaultTravelFeeAmount, isCurrentMonth, currentWeekStart }) {
   const [expanded, setExpanded] = useState(isCurrentMonth)
   const hasTravelFee = monthData.travel_fee != null
   const travelPaid = !hasTravelFee || monthData.travel_fee.paid
@@ -321,6 +362,7 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
               studentId={studentId}
               year={year}
               onUpdate={(updated) => onTravelFeeUpdate(monthData.month, updated)}
+              defaultAmount={defaultTravelFeeAmount}
             />
           )}
           {monthData.weeks.map((week) => (
@@ -468,6 +510,7 @@ export default function PaymentDashboardPage() {
               onWeekUpdate={handleWeekUpdate}
               onTravelFeeUpdate={handleTravelFeeUpdate}
               defaultAmount={student?.rate ?? null}
+              defaultTravelFeeAmount={student?.travel_fee_amount ?? null}
               isCurrentMonth={
                 year === currentYear &&
                 monthData.weeks.some((w) => w.week_start === currentWeekStart)

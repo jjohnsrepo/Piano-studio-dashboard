@@ -14,6 +14,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
   const [rate, setRate] = useState('')
   const [lessonLength, setLessonLength] = useState('')
   const [outOfTeachingRange, setOutOfTeachingRange] = useState(false)
+  const [travelFeeAmount, setTravelFeeAmount] = useState('')
   const [additionalNotes, setAdditionalNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
@@ -26,6 +27,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
     setRate('')
     setLessonLength('')
     setOutOfTeachingRange(false)
+    setTravelFeeAmount('')
     setAdditionalNotes('')
     setError(null)
   }
@@ -52,6 +54,10 @@ export default function StudentForm({ open, onClose, onSaved }) {
         rate: rate !== '' ? parseFloat(rate) : null,
         lesson_length: lessonLength !== '' ? parseInt(lessonLength, 10) : null,
         out_of_teaching_range: outOfTeachingRange,
+        travel_fee_amount:
+          outOfTeachingRange && travelFeeAmount !== ''
+            ? parseFloat(travelFeeAmount)
+            : null,
         additional_notes: additionalNotes.trim() || null,
       })
       reset()
@@ -125,6 +131,18 @@ export default function StudentForm({ open, onClose, onSaved }) {
           />
           <span className="text-sm text-charcoal">Out of teaching range</span>
         </label>
+        {outOfTeachingRange && (
+          <Input
+            id="student-travel-fee"
+            label="Travel fee ($ per month)"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="0.00"
+            value={travelFeeAmount}
+            onChange={(e) => setTravelFeeAmount(e.target.value)}
+          />
+        )}
         <Textarea
           id="additional-notes"
           label="Additional Notes"

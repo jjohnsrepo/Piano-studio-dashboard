@@ -69,6 +69,7 @@ def row_to_student(
         rate=row["rate"],
         lesson_length=row["lesson_length"],
         out_of_teaching_range=bool(row["out_of_teaching_range"]),
+        travel_fee_amount=row["travel_fee_amount"],
         has_overdue_payments=has_overdue_payments if has_overdue_payments is not None else False,
     )
 
@@ -102,8 +103,8 @@ def create_student(body: StudentCreate):
         conn.execute(
             """INSERT INTO students (
                    id, name, age, parent_name, first_lesson_date,
-                   rate, lesson_length, out_of_teaching_range
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   rate, lesson_length, out_of_teaching_range, travel_fee_amount
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 student_id,
                 body.name,
@@ -113,6 +114,7 @@ def create_student(body: StudentCreate):
                 body.rate,
                 body.lesson_length,
                 1 if body.out_of_teaching_range else 0,
+                body.travel_fee_amount,
             ),
         )
         if body.additional_notes and body.additional_notes.strip():
@@ -170,10 +172,15 @@ def update_student(student_id: str, body: StudentUpdate):
             if "out_of_teaching_range" in body.model_fields_set
             else bool(existing["out_of_teaching_range"])
         )
+        travel_fee_amount = (
+            body.travel_fee_amount
+            if "travel_fee_amount" in body.model_fields_set
+            else existing["travel_fee_amount"]
+        )
 
         conn.execute(
             """UPDATE students SET name = ?, age = ?, parent_name = ?, first_lesson_date = ?,
-               rate = ?, lesson_length = ?, out_of_teaching_range = ?
+               rate = ?, lesson_length = ?, out_of_teaching_range = ?, travel_fee_amount = ?
                WHERE id = ?""",
             (
                 name,
@@ -183,6 +190,7 @@ def update_student(student_id: str, body: StudentUpdate):
                 rate,
                 lesson_length,
                 1 if out_of_teaching_range else 0,
+                travel_fee_amount,
                 student_id,
             ),
         )

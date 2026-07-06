@@ -33,3 +33,11 @@ export function mondayOfWeekISO(input) {
   const dd = String(local.getDate()).padStart(2, '0')
   return `${y}-${m}-${dd}`
 }
+
+export function isThisWeek(dateStr) {
+  if (!dateStr) return false
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const lessonMonday = mondayOfWeekISO(new Date(year, month - 1, day))
+  const todayMonday = mondayOfWeekISO(new Date())
+  return lessonMonday === todayMonday
+}

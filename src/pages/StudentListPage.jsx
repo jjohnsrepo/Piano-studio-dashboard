@@ -7,6 +7,7 @@ import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import { useStudents } from '../hooks/useStudents'
 import { studentsApi } from '../api/client'
+import { isThisWeek } from '../lib/constants'
 
 export default function StudentListPage() {
   const { students, loading, error, reload } = useStudents()
@@ -18,6 +19,10 @@ export default function StudentListPage() {
   const filtered = students.filter((s) =>
     s.name.toLowerCase().includes(search.toLowerCase())
   )
+
+  const lessonsThisWeek = students.filter(
+    (s) => s.next_lesson_date && isThisWeek(s.next_lesson_date)
+  ).length
 
   async function handleDelete() {
     if (!deleteTarget) return
@@ -39,6 +44,11 @@ export default function StudentListPage() {
         <div>
           <h1 className="text-2xl font-semibold text-charcoal">Students</h1>
           <p className="text-charcoal/60 text-sm mt-1">Manage your piano studio students</p>
+          {!loading && !error && (
+            <p className="text-walnut text-sm font-medium mt-1">
+              {lessonsThisWeek} lesson{lessonsThisWeek === 1 ? '' : 's'} scheduled this week
+            </p>
+          )}
         </div>
         <Button onClick={() => setShowForm(true)}>Add Student</Button>
       </div>

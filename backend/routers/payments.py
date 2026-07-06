@@ -37,20 +37,21 @@ def row_to_week(row, week_meta: dict) -> PaymentWeekResponse:
     )
 
 
-def row_to_travel_fee(row) -> TravelFeeResponse:
+def row_to_travel_fee(row, default_amount=None) -> TravelFeeResponse:
     if row is None:
         return TravelFeeResponse(
             id=None,
             paid=False,
             paid_date=None,
-            amount=None,
+            amount=default_amount,
             notes=None,
         )
+    amount = row["amount"] if row["amount"] is not None else default_amount
     return TravelFeeResponse(
         id=row["id"],
         paid=bool(row["paid"]),
         paid_date=row["paid_date"],
-        amount=row["amount"],
+        amount=amount,
         notes=row["notes"],
     )
 
@@ -94,10 +95,11 @@ def list_payments(student_id: str, year: int = Query(...)):
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
         student = conn.execute(
-            "SELECT out_of_teaching_range FROM students WHERE id = ?",
+            "SELECT out_of_teaching_range, travel_fee_amount FROM students WHERE id = ?",
             (student_id,),
         ).fetchone()
         out_of_range = bool(student["out_of_teaching_range"])
+        default_travel_fee = student["travel_fee_amount"]
 
         rows = conn.execute(
             "SELECT * FROM payments WHERE student_id = ? AND year = ?",
@@ -127,7 +129,9 @@ def list_payments(student_id: str, year: int = Query(...)):
 
         paid_count = sum(1 for week in weeks if week.paid)
         travel_fee = (
-            row_to_travel_fee(travel_by_month.get(month)) if out_of_range else None
+            row_to_travel_fee(travel_by_month.get(month), default_travel_fee)
+            if out_of_range
+            else None
         )
         result.append(
             MonthPaymentsResponse(
@@ -223,7 +227,7 @@ def upsert_travel_fee(
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
         student = conn.execute(
-            "SELECT out_of_teaching_range FROM students WHERE id = ?",
+            "SELECT out_of_teaching_range, travel_fee_amount FROM students WHERE id = ?",
             (student_id,),
         ).fetchone()
         if not student or not student["out_of_teaching_range"]:
@@ -231,6 +235,8 @@ def upsert_travel_fee(
                 status_code=400,
                 detail="Student is not marked out of teaching range",
             )
+
+        amount = body.amount if body.amount is not None else student["travel_fee_amount"]
 
         existing = conn.execute(
             """SELECT * FROM travel_fees
@@ -241,10 +247,13 @@ def upsert_travel_fee(
         paid_int = 1 if body.paid else 0
 
         if existing:
+            fee_amount = body.amount if body.amount is not None else existing["amount"]
+            if fee_amount is None:
+                fee_amount = student["travel_fee_amount"]
             conn.execute(
                 """UPDATE travel_fees SET paid = ?, paid_date = ?, amount = ?, notes = ?
                    WHERE id = ?""",
-                (paid_int, body.paid_date, body.amount, body.notes, existing["id"]),
+                (paid_int, body.paid_date, fee_amount, body.notes, existing["id"]),
             )
             fee_id = existing["id"]
         else:
@@ -260,7 +269,7 @@ def upsert_travel_fee(
                     month,
                     paid_int,
                     body.paid_date,
-                    body.amount,
+                    amount,
                     body.notes,
                 ),
             )
@@ -268,4 +277,4 @@ def upsert_travel_fee(
         conn.commit()
         row = conn.execute("SELECT * FROM travel_fees WHERE id = ?", (fee_id,)).fetchone()
 
-    return row_to_travel_fee(row)
+    return row_to_travel_fee(row, student["travel_fee_amount"])

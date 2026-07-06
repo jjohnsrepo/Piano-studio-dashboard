@@ -12,6 +12,7 @@ class StudentCreate(BaseModel):
     rate: Optional[float] = None
     lesson_length: Optional[int] = None
     out_of_teaching_range: bool = False
+    travel_fee_amount: Optional[float] = None
 
 
 class StudentUpdate(BaseModel):
@@ -22,6 +23,7 @@ class StudentUpdate(BaseModel):
     rate: Optional[float] = None
     lesson_length: Optional[int] = None
     out_of_teaching_range: Optional[bool] = None
+    travel_fee_amount: Optional[float] = None
 
 
 class StudentResponse(BaseModel):
@@ -35,6 +37,7 @@ class StudentResponse(BaseModel):
     lesson_length: Optional[int] = None
     out_of_teaching_range: bool = False
     has_overdue_payments: bool = False
+    travel_fee_amount: Optional[float] = None
 
 
 class LessonCreate(BaseModel):
