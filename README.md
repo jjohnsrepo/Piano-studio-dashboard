@@ -2,11 +2,15 @@
 
 A full-stack web app for piano teachers to manage students, plan lessons, track lesson history, and monitor weekly tuition payments — all from a single dashboard.
 
+It ships as a single Docker image: a FastAPI backend that serves both the REST API and the prebuilt React frontend, backed by a local SQLite database.
+
+> **Note:** This is a personal/portfolio project. It has **no authentication** — anyone who can reach the URL has full access. Run it on a private network (LAN, Tailscale, VPN) or put it behind a reverse proxy with auth before exposing it publicly.
+
 ## Features
 
 | Area | What it does |
 |------|--------------|
-| **Student list** | Add, search, edit, and remove students. Each student stores name, age, parent/guardian, first lesson date, rate, lesson length, and whether they are out of teaching range. |
+| **Student list** | Add, search, edit, and remove students. Each student stores name, age, parent/guardian, first lesson date, rate, lesson length, and whether they are out of teaching range. A badge shows whether the student has any overdue payments at a glance. |
 | **Student dashboard** | Hub for a single student with quick links to all related sections and a preview of the next lesson plan. |
 | **Lesson plan** | Draft what to teach, assign homework, and add notes for the upcoming lesson. One active plan per student. |
 | **Lesson history** | Log past lessons with date, material taught, homework, and notes. Full CRUD on lesson records. |
@@ -22,10 +26,80 @@ A full-stack web app for piano teachers to manage students, plan lessons, track 
 - **Tailwind CSS 4** — styling (via `@tailwindcss/vite`)
 
 ### Backend
-- **Python 3.9+** with **FastAPI** — REST API
+- **Python 3.12** with **FastAPI** — REST API
 - **Uvicorn** — ASGI server
 - **Pydantic** — request/response validation
 - **SQLite** — local file-based database (`backend/data/studio.db`)
+
+### Packaging
+- **Docker** — multi-stage build (Node builds the frontend, Python serves it)
+- **Docker Compose** — one service plus a named volume for the database
+
+## Quick Start (Docker Compose)
+
+The fastest way to run the app. Requires only Docker.
+
+```bash
+# Clone the repo
+git clone <your-repo-url> piano-studio-dashboard
+cd piano-studio-dashboard
+
+# Start the app
+docker compose up -d
+```
+
+Open **http://localhost:8000**.
+
+The database is stored in a named Docker volume (`piano-data`), so your data persists across restarts and image updates. The app starts with an empty database — add your students through the UI.
+
+To stop:
+
+```bash
+docker compose down          # stop, keep data
+docker compose down -v       # stop and DELETE the data volume
+```
+
+### Updating
+
+```bash
+docker compose pull          # get the latest image
+docker compose up -d         # recreate the container
+```
+
+### Build from source instead of the published image
+
+`docker-compose.yml` pulls a prebuilt image by default. To build locally from the `Dockerfile`, change the service in `docker-compose.yml`:
+
+```yaml
+services:
+  app:
+    build: .                 # build from the local Dockerfile
+    # image: johnsonj2026/piano-studio:latest   # (comment out)
+    container_name: piano-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - piano-data:/app/backend/data
+    restart: unless-stopped
+```
+
+Then:
+
+```bash
+docker compose up -d --build
+```
+
+### Run with plain Docker (no Compose)
+
+```bash
+docker build -t piano-studio .
+docker run -d \
+  --name piano-studio \
+  -p 8000:8000 \
+  -v piano-data:/app/backend/data \
+  --restart unless-stopped \
+  piano-studio
+```
 
 ## How It Works (End to End)
 
@@ -34,29 +108,24 @@ Browser (React SPA)
        │
        │  fetch("/api/...")
        ▼
-┌──────────────────┐     dev: Vite proxy      ┌──────────────────┐
-│  localhost:5173  │ ───────────────────────► │  localhost:8000  │
-│  (Vite dev)      │                          │  (FastAPI)       │
-└──────────────────┘                          └────────┬─────────┘
-       │                                                 │
-       │  prod: same origin                             │  SQL
-       ▼                                                 ▼
-┌──────────────────┐                          ┌──────────────────┐
-│  localhost:8000  │ ◄── serves built dist/   │  studio.db       │
-│  (FastAPI + SPA) │                          │  (SQLite)        │
-└──────────────────┘                          └──────────────────┘
+┌──────────────────────────────┐
+│  Container :8000 (FastAPI)    │
+│  ├── serves built dist/ (SPA) │
+│  └── /api/* REST endpoints    │
+└───────────────┬──────────────┘
+                │ SQL
+                ▼
+        ┌──────────────────┐
+        │  studio.db        │  ← Docker volume: piano-data
+        │  (SQLite)         │     mounted at /app/backend/data
+        └──────────────────┘
 ```
 
 1. **User interaction** — The teacher opens the React app in the browser. Pages under `src/pages/` render forms, lists, and dashboards. Shared UI lives in `src/components/`.
-
 2. **API calls** — Page components call helper functions in `src/api/client.js`, which send JSON requests to `/api/*` endpoints.
-
-3. **Routing to the backend** — In development, Vite proxies `/api` requests to FastAPI on port 8000. In production, the frontend is built with `npm run build` and FastAPI serves the static files from `dist/` alongside the API on a single port.
-
+3. **Single origin** — In production (the Docker image), FastAPI serves the built React app from `dist/` and the `/api` routes on the same port, so there is no CORS or proxy to configure.
 4. **API layer** — FastAPI routers in `backend/routers/` handle CRUD for students, lessons, lesson plans, payments (including travel fees), and notes. Pydantic schemas in `backend/schemas.py` validate incoming and outgoing data.
-
 5. **Database** — Each router reads and writes to SQLite via `backend/database.py`. Tables are created automatically on startup, with migrations for existing databases. Student records cascade-delete their related lessons, payments, travel fees, notes, and lesson plans.
-
 6. **Response** — JSON responses flow back through the API client to React state, and the UI re-renders with the updated data.
 
 ### Data model
@@ -73,7 +142,7 @@ students               (rate, lesson_length, out_of_teaching_range)
 ## Project Structure
 
 ```
-Piano-Studio-Dashboard/
+piano-studio-dashboard/
 ├── src/                        # React frontend
 │   ├── pages/                  # Route-level pages
 │   ├── components/             # Reusable UI and layout
@@ -85,18 +154,17 @@ Piano-Studio-Dashboard/
 │   ├── database.py             # SQLite schema, migrations, helpers
 │   ├── schemas.py              # Pydantic models
 │   ├── routers/                # API route handlers
-│   └── data/studio.db          # Database file (created on first run)
-├── dist/                       # Production frontend build output
+│   └── data/                   # SQLite database lives here (gitignored)
+├── Dockerfile                  # Multi-stage build (frontend + backend)
+├── docker-compose.yml          # App service + named data volume
+├── .dockerignore
 ├── vite.config.js              # Vite + Tailwind + API proxy config
 └── package.json
 ```
 
-## Getting Started
+## Local Development (without Docker)
 
-### Prerequisites
-
-- Node.js (for the frontend)
-- Python 3.9+ (for the backend)
+Useful for hacking on the code with hot reload. Requires Node.js 20+ and Python 3.12.
 
 ### Install
 
@@ -111,7 +179,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### Development (two terminals)
+### Run (two terminals)
 
 ```bash
 # Terminal 1 — API (from backend/)
@@ -126,63 +194,39 @@ Open **http://localhost:5173**. The Vite dev server proxies `/api` to FastAPI on
 
 API docs: **http://127.0.0.1:8000/docs**
 
-### Production (single server)
+### Production-style single server (no Docker)
 
 ```bash
 npm run build          # from project root
 cd backend
-uvicorn main:app --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 Open **http://127.0.0.1:8000** — FastAPI serves both the built React app and the API.
 
-## Run with Docker
+## Database & Backups
 
-The published image bundles the built frontend and the API into a single container.
+All data lives in a single SQLite file at `backend/data/studio.db`. With Docker, that path is the `piano-data` volume.
 
-### For users (just run it)
-
-You only need [Docker](https://docs.docker.com/get-docker/) and the `docker-compose.yml` file — no source code required:
+**Back up (Docker):**
 
 ```bash
-docker compose up -d
+docker cp piano-studio:/app/backend/data/studio.db ./studio-backup-$(date +%Y%m%d).db
 ```
 
-Then open **http://localhost:8000**.
-
-This pulls the prebuilt image `johnsonj2026/piano-studio` from Docker Hub and starts it. Your data is stored in a named Docker volume (`piano-data`) and persists across restarts and upgrades.
-
-Common commands:
+**Restore (Docker):**
 
 ```bash
-docker compose logs -f     # view server logs
-docker compose down        # stop and remove the container (data is kept)
-docker compose pull        # fetch the latest published image
-docker compose up -d       # restart with the updated image
+docker cp ./studio-backup.db piano-studio:/app/backend/data/studio.db
+docker compose restart
 ```
 
-### For the maintainer (publish a new version)
-
-Build a multi-platform image (works on both Intel/AMD and Apple Silicon machines) and push it to Docker Hub:
-
-```bash
-docker login
-
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  -t johnsonj2026/piano-studio:latest \
-  --push .
-```
-
-Users then get the new version with `docker compose pull && docker compose up -d`.
-
-## Database
-
-Data is stored locally in `backend/data/studio.db`. To back up, stop the server and copy the file:
+**Back up (local, no Docker):**
 
 ```bash
 cp backend/data/studio.db ~/Backups/studio-backup-$(date +%Y%m%d).db
 ```
 
+The database is intentionally **not** committed to git (see `.gitignore`) so no real student data ends up in the repository.
+
 See [`backend/README.md`](backend/README.md) for additional backend details.
-# Piano-studio-dashboard
