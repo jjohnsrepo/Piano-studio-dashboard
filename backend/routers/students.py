@@ -21,6 +21,13 @@ def student_interval(row) -> str:
     return row["lesson_interval"] if row["lesson_interval"] else "weekly"
 
 
+def student_sort_key(name: str) -> tuple[str, str]:
+    parts = name.strip().split()
+    if not parts:
+        return ("", "")
+    return (parts[-1].casefold(), parts[0].casefold())
+
+
 def compute_next_lesson_date(
     conn,
     student_id: str,
@@ -138,13 +145,12 @@ def list_students(search: Optional[str] = Query(None)):
     with get_connection() as conn:
         if search:
             rows = conn.execute(
-                "SELECT * FROM students WHERE name LIKE ? ORDER BY name COLLATE NOCASE",
+                "SELECT * FROM students WHERE name LIKE ?",
                 (f"%{search}%",),
             ).fetchall()
         else:
-            rows = conn.execute(
-                "SELECT * FROM students ORDER BY name COLLATE NOCASE"
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM students").fetchall()
+        rows = sorted(rows, key=lambda r: student_sort_key(r["name"]))
         return [
             row_to_student(
                 r,
