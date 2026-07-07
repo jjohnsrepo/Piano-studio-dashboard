@@ -177,6 +177,16 @@ def is_week_paid(conn, student_id: str, year: int, month: str, week_meta: dict) 
     return bool(row and row["paid"])
 
 
+def week_def_for_date(d: date) -> Optional[tuple[int, str, dict]]:
+    week_start = d - timedelta(days=d.weekday())
+    year = week_start.year
+    month_name = MONTHS[week_start.month - 1]
+    for week_def in weeks_for_month(year, month_name):
+        if week_def["week_start"] == week_start.isoformat():
+            return year, month_name, week_def
+    return None
+
+
 def _migrate_payments_table(conn: sqlite3.Connection) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(payments)").fetchall()}
     if not cols:

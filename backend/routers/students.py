@@ -10,6 +10,7 @@ from database import (
     get_student_schedule_context,
     is_lesson_week,
     is_week_paid,
+    week_def_for_date,
 )
 from schemas import StudentCreate, StudentResponse, StudentUpdate
 
@@ -69,16 +70,42 @@ def compute_has_overdue_payments(
     first_lesson_date: Optional[str],
     lesson_interval: str = "weekly",
 ) -> bool:
+    if not first_lesson_date:
+        return False
+
     scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
+    today = date.today()
+
+    if scheduled_date:
+        lesson_date = date.fromisoformat(scheduled_date)
+    else:
+        next_iso = compute_next_lesson_date(
+            conn, student_id, first_lesson_date, lesson_interval
+        )
+        if not next_iso:
+            return False
+        lesson_date = date.fromisoformat(next_iso)
+
+    billing_week_start = lesson_date - timedelta(days=lesson_date.weekday())
+
     for year, month, week_def in due_weeks_up_to(
         first_lesson_date,
+        through=billing_week_start - timedelta(days=1),
         lesson_interval=lesson_interval,
         scheduled_date=scheduled_date,
         last_lesson_date=last_lesson_date,
     ):
         if not is_week_paid(conn, student_id, year, month, week_def):
             return True
-    return False
+
+    if today < lesson_date:
+        return False
+
+    week_info = week_def_for_date(lesson_date)
+    if not week_info:
+        return False
+    year, month, week_def = week_info
+    return not is_week_paid(conn, student_id, year, month, week_def)
 
 
 def row_to_student(
