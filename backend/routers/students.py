@@ -87,10 +87,11 @@ def compute_has_overdue_payments(
         lesson_date = date.fromisoformat(next_iso)
 
     billing_week_start = lesson_date - timedelta(days=lesson_date.weekday())
+    prior_through = min(billing_week_start - timedelta(days=1), today)
 
     for year, month, week_def in due_weeks_up_to(
         first_lesson_date,
-        through=billing_week_start - timedelta(days=1),
+        through=prior_through,
         lesson_interval=lesson_interval,
         scheduled_date=scheduled_date,
         last_lesson_date=last_lesson_date,
