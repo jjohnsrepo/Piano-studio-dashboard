@@ -96,6 +96,9 @@ def compute_has_overdue_payments(
         scheduled_date=scheduled_date,
         last_lesson_date=last_lesson_date,
     ):
+        week_end = date.fromisoformat(week_def["week_end"])
+        if week_end >= today:
+            continue
         if not is_week_paid(conn, student_id, year, month, week_def):
             return True
 
