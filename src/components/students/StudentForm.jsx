@@ -13,6 +13,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
   const [firstLessonDate, setFirstLessonDate] = useState(todayISO())
   const [rate, setRate] = useState('')
   const [lessonLength, setLessonLength] = useState('')
+  const [lessonInterval, setLessonInterval] = useState('weekly')
   const [outOfTeachingRange, setOutOfTeachingRange] = useState(false)
   const [travelFeeAmount, setTravelFeeAmount] = useState('')
   const [additionalNotes, setAdditionalNotes] = useState('')
@@ -26,6 +27,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
     setFirstLessonDate(todayISO())
     setRate('')
     setLessonLength('')
+    setLessonInterval('weekly')
     setOutOfTeachingRange(false)
     setTravelFeeAmount('')
     setAdditionalNotes('')
@@ -53,6 +55,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
         first_lesson_date: firstLessonDate || null,
         rate: rate !== '' ? parseFloat(rate) : null,
         lesson_length: lessonLength !== '' ? parseInt(lessonLength, 10) : null,
+        lesson_interval: lessonInterval,
         out_of_teaching_range: outOfTeachingRange,
         travel_fee_amount:
           outOfTeachingRange && travelFeeAmount !== ''
@@ -122,6 +125,20 @@ export default function StudentForm({ open, onClose, onSaved }) {
           value={lessonLength}
           onChange={(e) => setLessonLength(e.target.value)}
         />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="lesson-interval" className="text-sm font-medium text-charcoal/80">
+            Lesson frequency
+          </label>
+          <select
+            id="lesson-interval"
+            value={lessonInterval}
+            onChange={(e) => setLessonInterval(e.target.value)}
+            className="rounded-lg border border-charcoal/20 bg-white px-3 py-2 text-sm min-h-[44px] focus:outline-none focus:ring-2 focus:ring-walnut/30 focus:border-walnut"
+          >
+            <option value="weekly">Weekly</option>
+            <option value="biweekly">Bi-weekly</option>
+          </select>
+        </div>
         <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
           <input
             type="checkbox"

@@ -4,16 +4,27 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from database import due_weeks_up_to, get_connection, is_week_paid
+from database import (
+    due_weeks_up_to,
+    get_connection,
+    get_student_schedule_context,
+    is_lesson_week,
+    is_week_paid,
+)
 from schemas import StudentCreate, StudentResponse, StudentUpdate
 
 router = APIRouter(prefix="/api/students", tags=["students"])
+
+
+def student_interval(row) -> str:
+    return row["lesson_interval"] if row["lesson_interval"] else "weekly"
 
 
 def compute_next_lesson_date(
     conn,
     student_id: str,
     first_lesson_date: Optional[str],
+    lesson_interval: str = "weekly",
 ) -> Optional[str]:
     plan = conn.execute(
         "SELECT scheduled_date FROM lesson_plans WHERE student_id = ?",
@@ -22,33 +33,49 @@ def compute_next_lesson_date(
     if plan and plan["scheduled_date"]:
         return plan["scheduled_date"]
 
+    if not first_lesson_date:
+        return None
+
     today = date.today()
     last = conn.execute(
         "SELECT date FROM lessons WHERE student_id = ? ORDER BY date DESC LIMIT 1",
         (student_id,),
     ).fetchone()
 
-    anchor = None
-    if last:
-        anchor = date.fromisoformat(last["date"])
-    elif first_lesson_date:
-        anchor = date.fromisoformat(first_lesson_date)
+    last_lesson_date = last["date"] if last else None
 
-    if anchor is None:
-        return None
+    current_week_start = today - timedelta(days=today.weekday())
+    for week_offset in range(104):
+        week_start = current_week_start + timedelta(weeks=week_offset)
+        if not is_lesson_week(
+            week_start,
+            first_lesson_date,
+            lesson_interval,
+            last_lesson_date=last_lesson_date,
+        ):
+            continue
+        lesson_date = week_start + timedelta(
+            days=date.fromisoformat(last_lesson_date or first_lesson_date).weekday()
+        )
+        if lesson_date > today:
+            return lesson_date.isoformat()
 
-    next_date = anchor
-    while next_date <= today:
-        next_date += timedelta(days=7)
-    return next_date.isoformat()
+    return None
 
 
 def compute_has_overdue_payments(
     conn,
     student_id: str,
     first_lesson_date: Optional[str],
+    lesson_interval: str = "weekly",
 ) -> bool:
-    for year, month, week_def in due_weeks_up_to(first_lesson_date):
+    scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
+    for year, month, week_def in due_weeks_up_to(
+        first_lesson_date,
+        lesson_interval=lesson_interval,
+        scheduled_date=scheduled_date,
+        last_lesson_date=last_lesson_date,
+    ):
         if not is_week_paid(conn, student_id, year, month, week_def):
             return True
     return False
@@ -70,6 +97,7 @@ def row_to_student(
         lesson_length=row["lesson_length"],
         out_of_teaching_range=bool(row["out_of_teaching_range"]),
         travel_fee_amount=row["travel_fee_amount"],
+        lesson_interval=student_interval(row),
         has_overdue_payments=has_overdue_payments if has_overdue_payments is not None else False,
     )
 
@@ -89,8 +117,12 @@ def list_students(search: Optional[str] = Query(None)):
         return [
             row_to_student(
                 r,
-                compute_next_lesson_date(conn, r["id"], r["first_lesson_date"]),
-                compute_has_overdue_payments(conn, r["id"], r["first_lesson_date"]),
+                compute_next_lesson_date(
+                    conn, r["id"], r["first_lesson_date"], student_interval(r)
+                ),
+                compute_has_overdue_payments(
+                    conn, r["id"], r["first_lesson_date"], student_interval(r)
+                ),
             )
             for r in rows
         ]
@@ -103,8 +135,9 @@ def create_student(body: StudentCreate):
         conn.execute(
             """INSERT INTO students (
                    id, name, age, parent_name, first_lesson_date,
-                   rate, lesson_length, out_of_teaching_range, travel_fee_amount
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   rate, lesson_length, out_of_teaching_range, travel_fee_amount,
+                   lesson_interval
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 student_id,
                 body.name,
@@ -115,6 +148,7 @@ def create_student(body: StudentCreate):
                 body.lesson_length,
                 1 if body.out_of_teaching_range else 0,
                 body.travel_fee_amount,
+                body.lesson_interval,
             ),
         )
         if body.additional_notes and body.additional_notes.strip():
@@ -128,8 +162,12 @@ def create_student(body: StudentCreate):
         row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
         return row_to_student(
             row,
-            compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
+            compute_next_lesson_date(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
+            compute_has_overdue_payments(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
         )
 
 
@@ -141,8 +179,12 @@ def get_student(student_id: str):
             raise HTTPException(status_code=404, detail="Student not found")
         return row_to_student(
             row,
-            compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
+            compute_next_lesson_date(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
+            compute_has_overdue_payments(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
         )
 
 
@@ -177,10 +219,16 @@ def update_student(student_id: str, body: StudentUpdate):
             if "travel_fee_amount" in body.model_fields_set
             else existing["travel_fee_amount"]
         )
+        lesson_interval = (
+            body.lesson_interval
+            if "lesson_interval" in body.model_fields_set
+            else student_interval(existing)
+        )
 
         conn.execute(
             """UPDATE students SET name = ?, age = ?, parent_name = ?, first_lesson_date = ?,
-               rate = ?, lesson_length = ?, out_of_teaching_range = ?, travel_fee_amount = ?
+               rate = ?, lesson_length = ?, out_of_teaching_range = ?, travel_fee_amount = ?,
+               lesson_interval = ?
                WHERE id = ?""",
             (
                 name,
@@ -191,6 +239,7 @@ def update_student(student_id: str, body: StudentUpdate):
                 lesson_length,
                 1 if out_of_teaching_range else 0,
                 travel_fee_amount,
+                lesson_interval,
                 student_id,
             ),
         )
@@ -198,8 +247,12 @@ def update_student(student_id: str, body: StudentUpdate):
         row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
         return row_to_student(
             row,
-            compute_next_lesson_date(conn, student_id, row["first_lesson_date"]),
-            compute_has_overdue_payments(conn, student_id, row["first_lesson_date"]),
+            compute_next_lesson_date(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
+            compute_has_overdue_payments(
+                conn, student_id, row["first_lesson_date"], student_interval(row)
+            ),
         )
 
 

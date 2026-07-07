@@ -127,6 +127,7 @@ export default function AboutPage() {
       age: student.age ?? '',
       parent_name: student.parent_name || '',
       first_lesson_date: student.first_lesson_date || '',
+      lesson_interval: student.lesson_interval || 'weekly',
     })
     setEditing(true)
   }
@@ -140,6 +141,7 @@ export default function AboutPage() {
         age: form.age !== '' ? parseInt(form.age, 10) : null,
         parent_name: form.parent_name.trim() || null,
         first_lesson_date: form.first_lesson_date || null,
+        lesson_interval: form.lesson_interval,
       })
       setEditing(false)
       reloadStudent()
@@ -222,6 +224,20 @@ export default function AboutPage() {
               value={form.first_lesson_date}
               onChange={(e) => setForm({ ...form, first_lesson_date: e.target.value })}
             />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="edit-lesson-interval" className="text-sm font-medium text-charcoal/80">
+                Lesson frequency
+              </label>
+              <select
+                id="edit-lesson-interval"
+                value={form.lesson_interval}
+                onChange={(e) => setForm({ ...form, lesson_interval: e.target.value })}
+                className="rounded-lg border border-charcoal/20 bg-white px-3 py-2 text-sm min-h-[44px] focus:outline-none focus:ring-2 focus:ring-walnut/30 focus:border-walnut"
+              >
+                <option value="weekly">Weekly</option>
+                <option value="biweekly">Bi-weekly</option>
+              </select>
+            </div>
             <div className="flex gap-3 justify-end">
               <Button type="button" variant="secondary" onClick={() => setEditing(false)} disabled={saving}>
                 Cancel
@@ -248,6 +264,10 @@ export default function AboutPage() {
             <div className="flex gap-2">
               <dt className="text-charcoal/50 w-36 shrink-0">First Lesson</dt>
               <dd>{formatDate(student.first_lesson_date)}</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="text-charcoal/50 w-36 shrink-0">Lesson Frequency</dt>
+              <dd>{student.lesson_interval === 'biweekly' ? 'Bi-weekly' : 'Weekly'}</dd>
             </div>
           </dl>
         )}

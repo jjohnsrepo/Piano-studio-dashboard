@@ -13,6 +13,7 @@ class StudentCreate(BaseModel):
     lesson_length: Optional[int] = None
     out_of_teaching_range: bool = False
     travel_fee_amount: Optional[float] = None
+    lesson_interval: str = "weekly"
 
 
 class StudentUpdate(BaseModel):
@@ -24,6 +25,7 @@ class StudentUpdate(BaseModel):
     lesson_length: Optional[int] = None
     out_of_teaching_range: Optional[bool] = None
     travel_fee_amount: Optional[float] = None
+    lesson_interval: Optional[str] = None
 
 
 class StudentResponse(BaseModel):
@@ -38,6 +40,7 @@ class StudentResponse(BaseModel):
     out_of_teaching_range: bool = False
     has_overdue_payments: bool = False
     travel_fee_amount: Optional[float] = None
+    lesson_interval: str = "weekly"
 
 
 class LessonCreate(BaseModel):
@@ -79,6 +82,7 @@ class PaymentWeekResponse(BaseModel):
     paid_date: Optional[str] = None
     amount: Optional[float] = None
     notes: Optional[str] = None
+    lesson_week: bool = True
 
 
 class TravelFeeResponse(BaseModel):

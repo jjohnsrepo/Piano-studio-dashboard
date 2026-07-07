@@ -66,11 +66,68 @@ def weeks_for_year(year: int) -> int:
     return sum(len(weeks_for_month(year, month)) for month in MONTHS)
 
 
+def lesson_step_days(lesson_interval: str) -> int:
+    return 14 if lesson_interval == "biweekly" else 7
+
+
+def biweekly_anchor_week_start(
+    first_lesson_date: str,
+    scheduled_date: Optional[str] = None,
+    last_lesson_date: Optional[str] = None,
+) -> date:
+    """Phase anchor for bi-weekly cadence: planned lesson week, else last lesson week."""
+    if scheduled_date:
+        d = date.fromisoformat(scheduled_date)
+        return d - timedelta(days=d.weekday())
+    if last_lesson_date:
+        d = date.fromisoformat(last_lesson_date)
+        return d - timedelta(days=d.weekday())
+    d = date.fromisoformat(first_lesson_date)
+    return d - timedelta(days=d.weekday())
+
+
+def get_student_schedule_context(conn, student_id: str) -> tuple[Optional[str], Optional[str]]:
+    plan = conn.execute(
+        "SELECT scheduled_date FROM lesson_plans WHERE student_id = ?",
+        (student_id,),
+    ).fetchone()
+    scheduled = plan["scheduled_date"] if plan and plan["scheduled_date"] else None
+    last = conn.execute(
+        "SELECT date FROM lessons WHERE student_id = ? ORDER BY date DESC LIMIT 1",
+        (student_id,),
+    ).fetchone()
+    last_lesson = last["date"] if last else None
+    return scheduled, last_lesson
+
+
+def is_lesson_week(
+    week_start: date,
+    first_lesson_date: str,
+    lesson_interval: str = "weekly",
+    scheduled_date: Optional[str] = None,
+    last_lesson_date: Optional[str] = None,
+) -> bool:
+    start = date.fromisoformat(first_lesson_date)
+    first_week_start = start - timedelta(days=start.weekday())
+    if week_start < first_week_start:
+        return False
+    if lesson_interval == "biweekly":
+        anchor = biweekly_anchor_week_start(
+            first_lesson_date, scheduled_date, last_lesson_date
+        )
+        weeks_since = (week_start - anchor).days // 7
+        return weeks_since % 2 == 0
+    return True
+
+
 def due_weeks_up_to(
     first_lesson_date: Optional[str],
     through: Optional[date] = None,
+    lesson_interval: str = "weekly",
+    scheduled_date: Optional[str] = None,
+    last_lesson_date: Optional[str] = None,
 ) -> list[tuple[int, str, dict]]:
-    """Billing weeks from the student's first lesson through the current week (inclusive)."""
+    """Billing weeks with a scheduled lesson from first lesson through the current week."""
     if not first_lesson_date:
         return []
 
@@ -92,6 +149,14 @@ def due_weeks_up_to(
                 if week_start < first_week_start:
                     continue
                 if week_start > current_week_start:
+                    continue
+                if not is_lesson_week(
+                    week_start,
+                    first_lesson_date,
+                    lesson_interval,
+                    scheduled_date,
+                    last_lesson_date,
+                ):
                     continue
                 result.append((year, month, week_def))
     return result
@@ -250,6 +315,10 @@ def _migrate_student_billing_fields(conn: sqlite3.Connection) -> None:
         )
     if "travel_fee_amount" not in cols:
         conn.execute("ALTER TABLE students ADD COLUMN travel_fee_amount REAL")
+    if "lesson_interval" not in cols:
+        conn.execute(
+            "ALTER TABLE students ADD COLUMN lesson_interval TEXT NOT NULL DEFAULT 'weekly'"
+        )
 
 def _migrate_travel_fees_table(conn: sqlite3.Connection) -> None:
     tables = {

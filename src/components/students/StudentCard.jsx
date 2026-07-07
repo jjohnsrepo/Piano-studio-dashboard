@@ -38,7 +38,12 @@ export default function StudentCard({ student, onDelete }) {
           )}
           {student.age != null && <span>Age {student.age}</span>}
           {student.rate != null && (
-            <span>${Number(student.rate).toFixed(2)} / lesson</span>
+            <span>
+              ${Number(student.rate).toFixed(2)} / lesson
+              {student.lesson_interval === 'biweekly' && (
+                <span className="text-charcoal/50"> · Bi-weekly</span>
+              )}
+            </span>
           )}
           {student.lesson_length != null && (
             <span>{student.lesson_length} min</span>

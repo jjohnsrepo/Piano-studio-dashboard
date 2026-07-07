@@ -1,8 +1,9 @@
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
-from database import MONTHS, get_connection, weeks_for_month
+from database import MONTHS, get_connection, get_student_schedule_context, is_lesson_week, weeks_for_month
 from schemas import (
     MonthPaymentsResponse,
     PaymentUpdate,
@@ -13,7 +14,7 @@ from schemas import (
 router = APIRouter(tags=["payments"])
 
 
-def row_to_week(row, week_meta: dict) -> PaymentWeekResponse:
+def row_to_week(row, week_meta: dict, lesson_week: bool = True) -> PaymentWeekResponse:
     if row is None:
         return PaymentWeekResponse(
             id=None,
@@ -24,6 +25,7 @@ def row_to_week(row, week_meta: dict) -> PaymentWeekResponse:
             paid_date=None,
             amount=None,
             notes=None,
+            lesson_week=lesson_week,
         )
     return PaymentWeekResponse(
         id=row["id"],
@@ -34,6 +36,7 @@ def row_to_week(row, week_meta: dict) -> PaymentWeekResponse:
         paid_date=row["paid_date"],
         amount=row["amount"],
         notes=row["notes"],
+        lesson_week=lesson_week,
     )
 
 
@@ -95,11 +98,15 @@ def list_payments(student_id: str, year: int = Query(...)):
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
         student = conn.execute(
-            "SELECT out_of_teaching_range, travel_fee_amount FROM students WHERE id = ?",
+            """SELECT out_of_teaching_range, travel_fee_amount, first_lesson_date,
+                      lesson_interval FROM students WHERE id = ?""",
             (student_id,),
         ).fetchone()
         out_of_range = bool(student["out_of_teaching_range"])
         default_travel_fee = student["travel_fee_amount"]
+        first_lesson_date = student["first_lesson_date"]
+        lesson_interval = student["lesson_interval"] or "weekly"
+        scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
 
         rows = conn.execute(
             "SELECT * FROM payments WHERE student_id = ? AND year = ?",
@@ -125,9 +132,21 @@ def list_payments(student_id: str, year: int = Query(...)):
             row = by_week_start.get(week_def["week_start"])
             if row is None:
                 row = by_legacy.get((month, week_def["week"]))
-            weeks.append(row_to_week(row, week_def))
+            week_start = date.fromisoformat(week_def["week_start"])
+            lesson_week = (
+                bool(first_lesson_date)
+                and is_lesson_week(
+                    week_start,
+                    first_lesson_date,
+                    lesson_interval,
+                    scheduled_date,
+                    last_lesson_date,
+                )
+            )
+            weeks.append(row_to_week(row, week_def, lesson_week))
 
-        paid_count = sum(1 for week in weeks if week.paid)
+        lesson_weeks = [week for week in weeks if week.lesson_week]
+        paid_count = sum(1 for week in lesson_weeks if week.paid)
         travel_fee = (
             row_to_travel_fee(travel_by_month.get(month), default_travel_fee)
             if out_of_range
@@ -138,7 +157,7 @@ def list_payments(student_id: str, year: int = Query(...)):
                 month=month,
                 weeks=weeks,
                 paid_count=paid_count,
-                total_weeks=len(weeks),
+                total_weeks=len(lesson_weeks),
                 travel_fee=travel_fee,
             )
         )
@@ -161,6 +180,26 @@ def upsert_payment(
 
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
+        student = conn.execute(
+            """SELECT first_lesson_date, lesson_interval FROM students WHERE id = ?""",
+            (student_id,),
+        ).fetchone()
+        first_lesson_date = student["first_lesson_date"]
+        lesson_interval = student["lesson_interval"] or "weekly"
+        scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
+        week_start = date.fromisoformat(week_meta["week_start"])
+        if not first_lesson_date or not is_lesson_week(
+            week_start,
+            first_lesson_date,
+            lesson_interval,
+            scheduled_date,
+            last_lesson_date,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="No lesson scheduled this week for this student",
+            )
+
         existing = find_payment_row(conn, student_id, year, month, week_meta)
 
         paid_int = 1 if body.paid else 0
@@ -208,7 +247,7 @@ def upsert_payment(
         conn.commit()
         row = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
 
-    return row_to_week(row, week_meta)
+    return row_to_week(row, week_meta, lesson_week=True)
 
 
 @router.put(

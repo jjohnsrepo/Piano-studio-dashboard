@@ -13,6 +13,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
   const [editing, setEditing] = useState(false)
   const [rate, setRate] = useState('')
   const [lessonLength, setLessonLength] = useState('')
+  const [lessonInterval, setLessonInterval] = useState('weekly')
   const [outOfTeachingRange, setOutOfTeachingRange] = useState(false)
   const [travelFeeAmount, setTravelFeeAmount] = useState('')
   const [saving, setSaving] = useState(false)
@@ -24,6 +25,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
     setTravelFeeAmount(
       student.travel_fee_amount != null ? String(student.travel_fee_amount) : ''
     )
+    setLessonInterval(student.lesson_interval || 'weekly')
     setEditing(true)
   }
 
@@ -39,6 +41,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
           outOfTeachingRange && travelFeeAmount !== ''
             ? parseFloat(travelFeeAmount)
             : null,
+        lesson_interval: lessonInterval,
       })
       setEditing(false)
       onSaved()
@@ -88,6 +91,20 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
               className="flex-1"
             />
           </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="lesson-interval" className="text-sm font-medium text-charcoal/80">
+              Lesson frequency
+            </label>
+            <select
+              id="lesson-interval"
+              value={lessonInterval}
+              onChange={(e) => setLessonInterval(e.target.value)}
+              className="rounded-lg border border-charcoal/20 bg-white px-3 py-2 text-sm min-h-[44px] focus:outline-none focus:ring-2 focus:ring-walnut/30 focus:border-walnut"
+            >
+              <option value="weekly">Weekly</option>
+              <option value="biweekly">Bi-weekly</option>
+            </select>
+          </div>
           <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
             <input
               type="checkbox"
@@ -133,6 +150,12 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
             <dt className="text-charcoal/50 mb-1">Lesson Length</dt>
             <dd className="font-medium text-lg text-charcoal">
               {student.lesson_length != null ? `${student.lesson_length} min` : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-charcoal/50 mb-1">Lesson Frequency</dt>
+            <dd className="font-medium text-lg text-charcoal">
+              {student.lesson_interval === 'biweekly' ? 'Bi-weekly' : 'Weekly'}
             </dd>
           </div>
           <div className="sm:col-span-2">
@@ -212,14 +235,17 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
   const [notes, setNotes] = useState(week.notes || '')
   const [saving, setSaving] = useState(false)
   const rowRef = useRef(null)
+  const isLessonWeek = week.lesson_week !== false
+  const highlightWeek = isCurrentWeek && isLessonWeek
 
   useEffect(() => {
-    if (isCurrentWeek && rowRef.current) {
+    if (highlightWeek && rowRef.current) {
       rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
-  }, [isCurrentWeek])
+  }, [highlightWeek])
 
   async function togglePaid() {
+    if (!isLessonWeek) return
     const newPaid = !week.paid
     try {
       const updated = await paymentsApi.update(studentId, year, month, week.week, {
@@ -236,6 +262,7 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
   }
 
   async function saveDetails() {
+    if (!isLessonWeek) return
     setSaving(true)
     try {
       const updated = await paymentsApi.update(studentId, year, month, week.week, {
@@ -256,37 +283,57 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
     <div
       ref={rowRef}
       className={`rounded-lg border p-3 transition-colors ${
-        isCurrentWeek ? 'ring-2 ring-walnut ring-offset-1' : ''
-      } ${week.paid ? 'bg-paid/5 border-paid/20' : 'bg-unpaid/5 border-unpaid/20'}`}
+        !isLessonWeek
+          ? 'opacity-60 bg-charcoal/5 border-charcoal/15'
+          : highlightWeek
+            ? 'ring-2 ring-walnut ring-offset-1'
+            : week.paid
+              ? 'bg-paid/5 border-paid/20'
+              : 'bg-unpaid/5 border-unpaid/20'
+      }`}
     >
       <div className="flex items-center gap-3">
-        <label className="flex items-center gap-3 flex-1 cursor-pointer min-h-[44px]">
+        <label
+          className={`flex items-center gap-3 flex-1 min-h-[44px] ${
+            isLessonWeek ? 'cursor-pointer' : 'cursor-not-allowed'
+          }`}
+        >
           <input
             type="checkbox"
             checked={week.paid}
             onChange={togglePaid}
-            className="w-5 h-5 accent-walnut cursor-pointer"
+            disabled={!isLessonWeek}
+            className="w-5 h-5 accent-walnut cursor-pointer disabled:cursor-not-allowed"
           />
-          <span className={`text-sm font-medium flex items-center gap-2 ${week.paid ? 'text-paid' : 'text-charcoal'}`}>
+          <span
+            className={`text-sm font-medium flex items-center gap-2 flex-wrap ${
+              !isLessonWeek ? 'text-charcoal/60' : week.paid ? 'text-paid' : 'text-charcoal'
+            }`}
+          >
             {week.label}
-            {isCurrentWeek && (
+            {!isLessonWeek && (
+              <span className="text-xs font-medium text-charcoal/50">No lesson this week</span>
+            )}
+            {highlightWeek && (
               <span className="text-xs font-semibold text-walnut bg-walnut/10 rounded-full px-2 py-0.5">
                 This week
               </span>
             )}
           </span>
         </label>
-        <button
-          type="button"
-          onClick={() => setExpanded(!expanded)}
-          className="text-walnut text-sm font-medium min-h-[44px] px-2"
-          aria-expanded={expanded}
-        >
-          {expanded ? 'Hide' : 'Details'}
-        </button>
+        {isLessonWeek && (
+          <button
+            type="button"
+            onClick={() => setExpanded(!expanded)}
+            className="text-walnut text-sm font-medium min-h-[44px] px-2"
+            aria-expanded={expanded}
+          >
+            {expanded ? 'Hide' : 'Details'}
+          </button>
+        )}
       </div>
 
-      {expanded && (
+      {isLessonWeek && expanded && (
         <div className="mt-3 pt-3 border-t border-charcoal/10 flex flex-col gap-3">
           <Input
             id={`paid-date-${month}-${week.week}`}
@@ -435,7 +482,7 @@ export default function PaymentDashboardPage() {
         const weeks = month.weeks.map((week) =>
           week.week === updatedWeek.week ? updatedWeek : week
         )
-        const paid_count = weeks.filter((week) => week.paid).length
+        const paid_count = weeks.filter((week) => week.lesson_week !== false && week.paid).length
         return { ...month, weeks, paid_count }
       })
     )
