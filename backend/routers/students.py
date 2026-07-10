@@ -65,7 +65,7 @@ def compute_next_lesson_date(
         lesson_date = week_start + timedelta(
             days=date.fromisoformat(last_lesson_date or first_lesson_date).weekday()
         )
-        if lesson_date > today:
+        if lesson_date >= today:
             return lesson_date.isoformat()
 
     return None
@@ -109,14 +109,21 @@ def compute_has_overdue_payments(
         if not is_week_paid(conn, student_id, year, month, week_def):
             return True
 
-    if today < lesson_date:
-        return False
+    lesson_ref_date = last_lesson_date or first_lesson_date
+    lesson_weekday = date.fromisoformat(lesson_ref_date).weekday()
+    current_week_start = today - timedelta(days=today.weekday())
+    current_lesson_date = current_week_start + timedelta(days=lesson_weekday)
 
-    week_info = week_def_for_date(lesson_date)
-    if not week_info:
-        return False
-    year, month, week_def = week_info
-    return not is_week_paid(conn, student_id, year, month, week_def)
+    if current_lesson_date <= today and is_lesson_week(
+        current_week_start, first_lesson_date, lesson_interval,
+        scheduled_date, last_lesson_date
+    ):
+        week_info = week_def_for_date(today)
+        if week_info:
+            year, month, week_def = week_info
+            if not is_week_paid(conn, student_id, year, month, week_def):
+                return True
+    return False
 
 
 def row_to_student(
