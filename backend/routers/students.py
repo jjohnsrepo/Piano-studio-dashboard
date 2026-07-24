@@ -7,9 +7,11 @@ from fastapi import APIRouter, HTTPException, Query
 from database import (
     due_weeks_up_to,
     get_connection,
-    get_student_schedule_context,
+    get_schedule_anchors,
     is_lesson_week,
+    lesson_date_for_week,
     is_week_paid,
+    studio_today,
     week_def_for_date,
 )
 from schemas import StudentCreate, StudentResponse, StudentUpdate
@@ -44,13 +46,8 @@ def compute_next_lesson_date(
     if not first_lesson_date:
         return None
 
-    today = date.today()
-    last = conn.execute(
-        "SELECT date FROM lessons WHERE student_id = ? ORDER BY date DESC LIMIT 1",
-        (student_id,),
-    ).fetchone()
-
-    last_lesson_date = last["date"] if last else None
+    today = studio_today()
+    anchors = get_schedule_anchors(conn, student_id, first_lesson_date)
 
     current_week_start = today - timedelta(days=today.weekday())
     for week_offset in range(104):
@@ -59,12 +56,10 @@ def compute_next_lesson_date(
             week_start,
             first_lesson_date,
             lesson_interval,
-            last_lesson_date=last_lesson_date,
+            anchors=anchors,
         ):
             continue
-        lesson_date = week_start + timedelta(
-            days=date.fromisoformat(last_lesson_date or first_lesson_date).weekday()
-        )
+        lesson_date = lesson_date_for_week(week_start, first_lesson_date, anchors)
         if lesson_date >= today:
             return lesson_date.isoformat()
 
@@ -80,28 +75,15 @@ def compute_has_overdue_payments(
     if not first_lesson_date:
         return False
 
-    scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
-    today = date.today()
-
-    if scheduled_date:
-        lesson_date = date.fromisoformat(scheduled_date)
-    else:
-        next_iso = compute_next_lesson_date(
-            conn, student_id, first_lesson_date, lesson_interval
-        )
-        if not next_iso:
-            return False
-        lesson_date = date.fromisoformat(next_iso)
-
-    billing_week_start = lesson_date - timedelta(days=lesson_date.weekday())
-    prior_through = min(billing_week_start - timedelta(days=1), today)
+    anchors = get_schedule_anchors(conn, student_id, first_lesson_date)
+    today = studio_today()
+    prior_through = today - timedelta(days=1)
 
     for year, month, week_def in due_weeks_up_to(
         first_lesson_date,
         through=prior_through,
         lesson_interval=lesson_interval,
-        scheduled_date=scheduled_date,
-        last_lesson_date=last_lesson_date,
+        anchors=anchors,
     ):
         week_end = date.fromisoformat(week_def["week_end"])
         if week_end >= today:
@@ -109,14 +91,11 @@ def compute_has_overdue_payments(
         if not is_week_paid(conn, student_id, year, month, week_def):
             return True
 
-    lesson_ref_date = last_lesson_date or first_lesson_date
-    lesson_weekday = date.fromisoformat(lesson_ref_date).weekday()
     current_week_start = today - timedelta(days=today.weekday())
-    current_lesson_date = current_week_start + timedelta(days=lesson_weekday)
+    current_lesson_date = lesson_date_for_week(current_week_start, first_lesson_date, anchors)
 
     if current_lesson_date <= today and is_lesson_week(
-        current_week_start, first_lesson_date, lesson_interval,
-        scheduled_date, last_lesson_date
+        current_week_start, first_lesson_date, lesson_interval, anchors
     ):
         week_info = week_def_for_date(today)
         if week_info:
@@ -187,7 +166,7 @@ def create_student(body: StudentCreate):
                 body.name,
                 body.age,
                 body.parent_name,
-                body.first_lesson_date,
+                body.first_lesson_date.isoformat() if body.first_lesson_date else None,
                 body.rate,
                 body.lesson_length,
                 1 if body.out_of_teaching_range else 0,
@@ -197,7 +176,7 @@ def create_student(body: StudentCreate):
         )
         if body.additional_notes and body.additional_notes.strip():
             note_id = str(uuid.uuid4())
-            note_date = body.first_lesson_date or date.today().isoformat()
+            note_date = (body.first_lesson_date or studio_today()).isoformat()
             conn.execute(
                 "INSERT INTO student_notes (id, student_id, date, note) VALUES (?, ?, ?, ?)",
                 (note_id, student_id, note_date, body.additional_notes.strip()),
@@ -239,12 +218,13 @@ def update_student(student_id: str, body: StudentUpdate):
         if not existing:
             raise HTTPException(status_code=404, detail="Student not found")
 
-        name = body.name if body.name is not None else existing["name"]
-        age = body.age if body.age is not None else existing["age"]
-        parent_name = body.parent_name if body.parent_name is not None else existing["parent_name"]
+        name = body.name if "name" in body.model_fields_set else existing["name"]
+        age = body.age if "age" in body.model_fields_set else existing["age"]
+        parent_name = body.parent_name if "parent_name" in body.model_fields_set else existing["parent_name"]
         first_lesson_date = (
-            body.first_lesson_date
-            if body.first_lesson_date is not None
+            body.first_lesson_date.isoformat() if body.first_lesson_date is not None
+            else None
+            if "first_lesson_date" in body.model_fields_set
             else existing["first_lesson_date"]
         )
         rate = body.rate if "rate" in body.model_fields_set else existing["rate"]

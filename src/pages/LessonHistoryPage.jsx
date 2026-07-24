@@ -36,14 +36,10 @@ function LessonForm({ onClose, onSaved, studentId, initial, planPrefill, clearPl
       if (initial?.id) {
         await lessonsApi.update(initial.id, data)
       } else {
-        await lessonsApi.create(studentId, data)
-        if (clearPlanAfterSave && fromPlan) {
-          try {
-            await lessonPlansApi.delete(studentId)
-          } catch {
-            // Plan may already be cleared
-          }
-        }
+        await lessonsApi.create(studentId, {
+          ...data,
+          clear_plan: Boolean(clearPlanAfterSave && fromPlan),
+        })
       }
       onSaved()
       onClose()

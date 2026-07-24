@@ -44,8 +44,10 @@ def create_lesson(student_id: str, body: LessonCreate):
         conn.execute(
             """INSERT INTO lessons (id, student_id, date, taught, homework, notes)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (lesson_id, student_id, body.date, body.taught, body.homework, body.notes),
+            (lesson_id, student_id, body.date.isoformat(), body.taught, body.homework, body.notes),
         )
+        if body.clear_plan:
+            conn.execute("DELETE FROM lesson_plans WHERE student_id = ?", (student_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
     return row_to_lesson(row)
@@ -58,10 +60,13 @@ def update_lesson(lesson_id: str, body: LessonUpdate):
         if not existing:
             raise HTTPException(status_code=404, detail="Lesson not found")
 
-        date_val = body.date if body.date is not None else existing["date"]
-        taught = body.taught if body.taught is not None else existing["taught"]
-        homework = body.homework if body.homework is not None else existing["homework"]
-        notes = body.notes if body.notes is not None else existing["notes"]
+        date_val = (
+            body.date.isoformat() if body.date is not None else None
+            if "date" in body.model_fields_set else existing["date"]
+        )
+        taught = body.taught if "taught" in body.model_fields_set else existing["taught"]
+        homework = body.homework if "homework" in body.model_fields_set else existing["homework"]
+        notes = body.notes if "notes" in body.model_fields_set else existing["notes"]
 
         conn.execute(
             """UPDATE lessons SET date = ?, taught = ?, homework = ?, notes = ?

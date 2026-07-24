@@ -59,13 +59,14 @@ def upsert_lesson_plan(student_id: str, body: LessonPlanUpdate):
 
         if existing:
             scheduled_date = (
-                body.scheduled_date
-                if body.scheduled_date is not None
+                body.scheduled_date.isoformat() if body.scheduled_date is not None
+                else None
+                if "scheduled_date" in body.model_fields_set
                 else existing["scheduled_date"]
             )
-            taught = body.taught if body.taught is not None else existing["taught"]
-            homework = body.homework if body.homework is not None else existing["homework"]
-            notes = body.notes if body.notes is not None else existing["notes"]
+            taught = body.taught if "taught" in body.model_fields_set else existing["taught"]
+            homework = body.homework if "homework" in body.model_fields_set else existing["homework"]
+            notes = body.notes if "notes" in body.model_fields_set else existing["notes"]
 
             conn.execute(
                 """UPDATE lesson_plans
@@ -83,7 +84,7 @@ def upsert_lesson_plan(student_id: str, body: LessonPlanUpdate):
                 (
                     plan_id,
                     student_id,
-                    body.scheduled_date,
+                    body.scheduled_date.isoformat() if body.scheduled_date else None,
                     body.taught,
                     body.homework,
                     body.notes,

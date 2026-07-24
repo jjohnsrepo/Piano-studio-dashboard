@@ -52,6 +52,20 @@ Open **http://localhost:8000**.
 
 The database is stored in a named Docker volume (`piano-data`), so your data persists across restarts and image updates. The app starts with an empty database — add your students through the UI.
 
+### Load synthetic demo data
+
+For a disposable local/testing database, replace all local records with synthetic demo students and payment examples:
+
+```bash
+# Local development
+backend/.venv/bin/python backend/seed_demo.py --reset
+
+# Docker Compose
+docker compose exec app python seed_demo.py --reset
+```
+
+The reset command is intentionally explicit and never runs during normal startup. Payment due dates use `STUDIO_TIMEZONE`, which defaults to `America/New_York`; override it in your shell or Compose environment if your studio is elsewhere.
+
 To stop:
 
 ```bash

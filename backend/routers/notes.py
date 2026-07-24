@@ -41,7 +41,7 @@ def create_note(student_id: str, body: NoteCreate):
         ensure_student_exists(conn, student_id)
         conn.execute(
             "INSERT INTO student_notes (id, student_id, date, note) VALUES (?, ?, ?, ?)",
-            (note_id, student_id, body.date, body.note),
+            (note_id, student_id, body.date.isoformat(), body.note),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM student_notes WHERE id = ?", (note_id,)).fetchone()
@@ -57,8 +57,11 @@ def update_note(note_id: str, body: NoteUpdate):
         if not existing:
             raise HTTPException(status_code=404, detail="Note not found")
 
-        date_val = body.date if body.date is not None else existing["date"]
-        note_val = body.note if body.note is not None else existing["note"]
+        date_val = (
+            body.date.isoformat() if body.date is not None else None
+            if "date" in body.model_fields_set else existing["date"]
+        )
+        note_val = body.note if "note" in body.model_fields_set else existing["note"]
 
         conn.execute(
             "UPDATE student_notes SET date = ?, note = ? WHERE id = ?",

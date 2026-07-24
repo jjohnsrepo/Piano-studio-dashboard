@@ -1,8 +1,10 @@
 import calendar
+import os
 import sqlite3
-from datetime import date, timedelta
+from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 DATA_DIR = Path(__file__).parent / "data"
 DB_PATH = DATA_DIR / "studio.db"
@@ -13,6 +15,15 @@ MONTHS = [
 ]
 
 MONTH_INDEX = {name: index for index, name in enumerate(MONTHS, start=1)}
+
+
+def studio_today() -> date:
+    """Today's date in the studio's configured timezone."""
+    timezone_name = os.getenv("STUDIO_TIMEZONE", "America/New_York")
+    try:
+        return date.today() if timezone_name == "local" else datetime.now(ZoneInfo(timezone_name)).date()
+    except Exception as exc:
+        raise RuntimeError(f"Invalid STUDIO_TIMEZONE: {timezone_name}") from exc
 
 
 def get_connection() -> sqlite3.Connection:
@@ -70,62 +81,66 @@ def lesson_step_days(lesson_interval: str) -> int:
     return 14 if lesson_interval == "biweekly" else 7
 
 
-def biweekly_anchor_week_start(
-    first_lesson_date: str,
-    scheduled_date: Optional[str] = None,
-    last_lesson_date: Optional[str] = None,
-) -> date:
-    """Phase anchor for bi-weekly cadence: planned lesson week, else last lesson week."""
-    if scheduled_date:
-        d = date.fromisoformat(scheduled_date)
-        return d - timedelta(days=d.weekday())
-    if last_lesson_date:
-        d = date.fromisoformat(last_lesson_date)
-        return d - timedelta(days=d.weekday())
-    d = date.fromisoformat(first_lesson_date)
-    return d - timedelta(days=d.weekday())
+def get_schedule_anchors(conn, student_id: str, first_lesson_date: Optional[str]) -> list[date]:
+    """Return forward-only cadence anchors, including the currently active plan.
 
-
-def get_student_schedule_context(conn, student_id: str) -> tuple[Optional[str], Optional[str]]:
+    An anchor applies from its calendar week onwards.  Keeping every recorded
+    lesson here prevents a later make-up lesson from rewriting earlier billing
+    periods.
+    """
+    if not first_lesson_date:
+        return []
+    anchors = [date.fromisoformat(first_lesson_date)]
+    rows = conn.execute(
+        "SELECT date FROM lessons WHERE student_id = ? ORDER BY date", (student_id,)
+    ).fetchall()
+    anchors.extend(date.fromisoformat(row["date"]) for row in rows)
     plan = conn.execute(
         "SELECT scheduled_date FROM lesson_plans WHERE student_id = ?",
         (student_id,),
     ).fetchone()
-    scheduled = plan["scheduled_date"] if plan and plan["scheduled_date"] else None
-    last = conn.execute(
-        "SELECT date FROM lessons WHERE student_id = ? ORDER BY date DESC LIMIT 1",
-        (student_id,),
-    ).fetchone()
-    last_lesson = last["date"] if last else None
-    return scheduled, last_lesson
+    if plan and plan["scheduled_date"]:
+        anchors.append(date.fromisoformat(plan["scheduled_date"]))
+    return sorted(set(anchors))
+
+
+def anchor_for_week(week_start: date, anchors: list[date], first_lesson_date: str) -> date:
+    applicable = [anchor for anchor in anchors if anchor - timedelta(days=anchor.weekday()) <= week_start]
+    return applicable[-1] if applicable else date.fromisoformat(first_lesson_date)
 
 
 def is_lesson_week(
     week_start: date,
     first_lesson_date: str,
     lesson_interval: str = "weekly",
-    scheduled_date: Optional[str] = None,
-    last_lesson_date: Optional[str] = None,
+    anchors: Optional[list[date]] = None,
 ) -> bool:
     start = date.fromisoformat(first_lesson_date)
     first_week_start = start - timedelta(days=start.weekday())
     if week_start < first_week_start:
         return False
     if lesson_interval == "biweekly":
-        anchor = biweekly_anchor_week_start(
-            first_lesson_date, scheduled_date, last_lesson_date
-        )
-        weeks_since = (week_start - anchor).days // 7
+        anchor = anchor_for_week(week_start, anchors or [start], first_lesson_date)
+        anchor_week_start = anchor - timedelta(days=anchor.weekday())
+        weeks_since = (week_start - anchor_week_start).days // 7
         return weeks_since % 2 == 0
     return True
+
+
+def lesson_date_for_week(
+    week_start: date,
+    first_lesson_date: str,
+    anchors: Optional[list[date]] = None,
+) -> date:
+    anchor = anchor_for_week(week_start, anchors or [date.fromisoformat(first_lesson_date)], first_lesson_date)
+    return week_start + timedelta(days=anchor.weekday())
 
 
 def due_weeks_up_to(
     first_lesson_date: Optional[str],
     through: Optional[date] = None,
     lesson_interval: str = "weekly",
-    scheduled_date: Optional[str] = None,
-    last_lesson_date: Optional[str] = None,
+    anchors: Optional[list[date]] = None,
 ) -> list[tuple[int, str, dict]]:
     """Billing weeks with a scheduled lesson from first lesson through the current week."""
     if not first_lesson_date:
@@ -133,7 +148,7 @@ def due_weeks_up_to(
 
     start = date.fromisoformat(first_lesson_date)
     first_week_start = start - timedelta(days=start.weekday())
-    today = through or date.today()
+    today = through or studio_today()
     current_week_start = today - timedelta(days=today.weekday())
 
     result: list[tuple[int, str, dict]] = []
@@ -154,8 +169,7 @@ def due_weeks_up_to(
                     week_start,
                     first_lesson_date,
                     lesson_interval,
-                    scheduled_date,
-                    last_lesson_date,
+                    anchors,
                 ):
                     continue
                 result.append((year, month, week_def))

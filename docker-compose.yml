@@ -4,6 +4,8 @@ services:
     container_name: piano-studio
     ports:
       - "8000:8000"
+    environment:
+      STUDIO_TIMEZONE: ${STUDIO_TIMEZONE:-America/New_York}
     volumes:
       - piano-data:/app/backend/data
     restart: unless-stopped

@@ -3,9 +3,18 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
-from database import MONTHS, get_connection, get_student_schedule_context, is_lesson_week, weeks_for_month
+from database import (
+    MONTHS,
+    get_connection,
+    get_schedule_anchors,
+    is_lesson_week,
+    lesson_date_for_week,
+    studio_today,
+    weeks_for_month,
+)
 from schemas import (
     MonthPaymentsResponse,
+    PaymentDashboardResponse,
     PaymentUpdate,
     PaymentWeekResponse,
     TravelFeeResponse,
@@ -14,7 +23,7 @@ from schemas import (
 router = APIRouter(tags=["payments"])
 
 
-def row_to_week(row, week_meta: dict, lesson_week: bool = True) -> PaymentWeekResponse:
+def row_to_week(row, week_meta: dict, lesson_week: bool = True, due: bool = False) -> PaymentWeekResponse:
     if row is None:
         return PaymentWeekResponse(
             id=None,
@@ -26,6 +35,8 @@ def row_to_week(row, week_meta: dict, lesson_week: bool = True) -> PaymentWeekRe
             amount=None,
             notes=None,
             lesson_week=lesson_week,
+            due=due,
+            upcoming=lesson_week and not due,
         )
     return PaymentWeekResponse(
         id=row["id"],
@@ -37,10 +48,12 @@ def row_to_week(row, week_meta: dict, lesson_week: bool = True) -> PaymentWeekRe
         amount=row["amount"],
         notes=row["notes"],
         lesson_week=lesson_week,
+        due=due,
+        upcoming=lesson_week and not due,
     )
 
 
-def row_to_travel_fee(row, default_amount=None) -> TravelFeeResponse:
+def row_to_travel_fee(row, default_amount=None, due: bool = False) -> TravelFeeResponse:
     if row is None:
         return TravelFeeResponse(
             id=None,
@@ -48,6 +61,7 @@ def row_to_travel_fee(row, default_amount=None) -> TravelFeeResponse:
             paid_date=None,
             amount=default_amount,
             notes=None,
+            due=due,
         )
     amount = row["amount"] if row["amount"] is not None else default_amount
     return TravelFeeResponse(
@@ -56,6 +70,7 @@ def row_to_travel_fee(row, default_amount=None) -> TravelFeeResponse:
         paid_date=row["paid_date"],
         amount=amount,
         notes=row["notes"],
+        due=due,
     )
 
 
@@ -92,9 +107,10 @@ def find_payment_row(conn, student_id: str, year: int, month: str, week_meta: di
 
 @router.get(
     "/api/students/{student_id}/payments",
-    response_model=list[MonthPaymentsResponse],
+    response_model=PaymentDashboardResponse,
 )
 def list_payments(student_id: str, year: int = Query(...)):
+    as_of_date = studio_today()
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
         student = conn.execute(
@@ -106,7 +122,7 @@ def list_payments(student_id: str, year: int = Query(...)):
         default_travel_fee = student["travel_fee_amount"]
         first_lesson_date = student["first_lesson_date"]
         lesson_interval = student["lesson_interval"] or "weekly"
-        scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
+        anchors = get_schedule_anchors(conn, student_id, first_lesson_date)
 
         rows = conn.execute(
             "SELECT * FROM payments WHERE student_id = ? AND year = ?",
@@ -139,16 +155,22 @@ def list_payments(student_id: str, year: int = Query(...)):
                     week_start,
                     first_lesson_date,
                     lesson_interval,
-                    scheduled_date,
-                    last_lesson_date,
+                    anchors,
                 )
             )
-            weeks.append(row_to_week(row, week_def, lesson_week))
+            lesson_date = (
+                lesson_date_for_week(week_start, first_lesson_date, anchors)
+                if lesson_week else None
+            )
+            weeks.append(row_to_week(row, week_def, lesson_week, bool(lesson_date and lesson_date <= as_of_date)))
 
-        lesson_weeks = [week for week in weeks if week.lesson_week]
-        paid_count = sum(1 for week in lesson_weeks if week.paid)
+        due_weeks = [week for week in weeks if week.due]
         travel_fee = (
-            row_to_travel_fee(travel_by_month.get(month), default_travel_fee)
+            row_to_travel_fee(
+                travel_by_month.get(month),
+                default_travel_fee,
+                date(year, MONTHS.index(month) + 1, 1) <= as_of_date,
+            )
             if out_of_range
             else None
         )
@@ -156,13 +178,14 @@ def list_payments(student_id: str, year: int = Query(...)):
             MonthPaymentsResponse(
                 month=month,
                 weeks=weeks,
-                paid_count=paid_count,
-                total_weeks=len(lesson_weeks),
+                paid_due_count=sum(1 for week in due_weeks if week.paid),
+                due_count=len(due_weeks),
+                upcoming_count=sum(1 for week in weeks if week.upcoming),
                 travel_fee=travel_fee,
             )
         )
 
-    return result
+    return PaymentDashboardResponse(as_of_date=as_of_date, months=result)
 
 
 @router.put(
@@ -186,21 +209,19 @@ def upsert_payment(
         ).fetchone()
         first_lesson_date = student["first_lesson_date"]
         lesson_interval = student["lesson_interval"] or "weekly"
-        scheduled_date, last_lesson_date = get_student_schedule_context(conn, student_id)
+        anchors = get_schedule_anchors(conn, student_id, first_lesson_date)
         week_start = date.fromisoformat(week_meta["week_start"])
-        if not first_lesson_date or not is_lesson_week(
+        existing = find_payment_row(conn, student_id, year, month, week_meta)
+        if not existing and (not first_lesson_date or not is_lesson_week(
             week_start,
             first_lesson_date,
             lesson_interval,
-            scheduled_date,
-            last_lesson_date,
-        ):
+            anchors,
+        )):
             raise HTTPException(
                 status_code=400,
                 detail="No lesson scheduled this week for this student",
             )
-
-        existing = find_payment_row(conn, student_id, year, month, week_meta)
 
         paid_int = 1 if body.paid else 0
 
@@ -212,7 +233,7 @@ def upsert_payment(
                    WHERE id = ?""",
                 (
                     paid_int,
-                    body.paid_date,
+                    body.paid_date.isoformat() if body.paid_date else None,
                     body.amount,
                     body.notes,
                     week_meta["week_start"],
@@ -238,7 +259,7 @@ def upsert_payment(
                     week_meta["week"],
                     week_meta["week_start"],
                     paid_int,
-                    body.paid_date,
+                    body.paid_date.isoformat() if body.paid_date else None,
                     body.amount,
                     body.notes,
                 ),
@@ -247,7 +268,11 @@ def upsert_payment(
         conn.commit()
         row = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
 
-    return row_to_week(row, week_meta, lesson_week=True)
+    lesson_week = bool(first_lesson_date) and is_lesson_week(
+        week_start, first_lesson_date, lesson_interval, anchors
+    )
+    due = lesson_week and lesson_date_for_week(week_start, first_lesson_date, anchors) <= studio_today()
+    return row_to_week(row, week_meta, lesson_week=lesson_week, due=due)
 
 
 @router.put(
@@ -292,7 +317,7 @@ def upsert_travel_fee(
             conn.execute(
                 """UPDATE travel_fees SET paid = ?, paid_date = ?, amount = ?, notes = ?
                    WHERE id = ?""",
-                (paid_int, body.paid_date, fee_amount, body.notes, existing["id"]),
+                (paid_int, body.paid_date.isoformat() if body.paid_date else None, fee_amount, body.notes, existing["id"]),
             )
             fee_id = existing["id"]
         else:
@@ -307,7 +332,7 @@ def upsert_travel_fee(
                     year,
                     month,
                     paid_int,
-                    body.paid_date,
+                    body.paid_date.isoformat() if body.paid_date else None,
                     amount,
                     body.notes,
                 ),
@@ -316,4 +341,8 @@ def upsert_travel_fee(
         conn.commit()
         row = conn.execute("SELECT * FROM travel_fees WHERE id = ?", (fee_id,)).fetchone()
 
-    return row_to_travel_fee(row, student["travel_fee_amount"])
+    return row_to_travel_fee(
+        row,
+        student["travel_fee_amount"],
+        date(year, MONTHS.index(month) + 1, 1) <= studio_today(),
+    )
