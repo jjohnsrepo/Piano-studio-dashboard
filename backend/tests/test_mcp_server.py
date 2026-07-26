@@ -1,0 +1,103 @@
+import asyncio
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+import database
+from routers import students
+from schemas import StudentCreate
+
+
+class MCPServerIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_db_path = database.DB_PATH
+        self.db_path = Path(self.temp_dir.name) / "studio.db"
+        database.DB_PATH = self.db_path
+        database.init_db()
+        students.create_student(
+            StudentCreate(
+                name="Protocol Test Student",
+                first_lesson_date=date(2026, 7, 20),
+                rate=50,
+                lesson_length=45,
+            )
+        )
+
+    def tearDown(self):
+        database.DB_PATH = self.original_db_path
+        self.temp_dir.cleanup()
+
+    def test_stdio_handshake_tool_discovery_and_write(self):
+        asyncio.run(self._exercise_stdio_server())
+
+        with database.get_connection() as conn:
+            lesson = conn.execute("SELECT * FROM lessons").fetchone()
+            plan = conn.execute("SELECT * FROM lesson_plans").fetchone()
+        self.assertEqual(lesson["taught"], "C-major scale")
+        self.assertEqual(plan["scheduled_date"], "2026-07-27")
+
+    async def _exercise_stdio_server(self):
+        backend_dir = Path(__file__).resolve().parents[1]
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=[str(backend_dir / "mcp_server.py"), "--transport", "stdio"],
+            cwd=backend_dir,
+            env={
+                "PIANO_STUDIO_DB_PATH": str(self.db_path),
+                "STUDIO_TIMEZONE": "America/New_York",
+            },
+        )
+
+        async with stdio_client(server) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                tools = await session.list_tools()
+                self.assertEqual(
+                    {tool.name for tool in tools.tools},
+                    {
+                        "record_lesson_and_plan_next",
+                        "list_lessons_this_week",
+                        "list_unpaid_students_this_week",
+                    },
+                )
+                record_tool = next(
+                    tool
+                    for tool in tools.tools
+                    if tool.name == "record_lesson_and_plan_next"
+                )
+                self.assertEqual(
+                    set(record_tool.inputSchema["required"]),
+                    {"student_name", "next_lesson_date"},
+                )
+
+                weekly = await session.call_tool(
+                    "list_lessons_this_week", {"reference_date": "2026-07-22"}
+                )
+                self.assertFalse(weekly.isError)
+                self.assertIn("Protocol Test Student", weekly.content[0].text)
+
+                recorded = await session.call_tool(
+                    "record_lesson_and_plan_next",
+                    {
+                        "student_name": "Protocol Test Student",
+                        "lesson_date": "2026-07-20",
+                        "taught": "C-major scale",
+                        "homework_assigned": "Practice hands separately",
+                        "next_lesson_date": "2026-07-27",
+                        "planned_teaching": "Hands together",
+                    },
+                )
+                self.assertFalse(recorded.isError)
+                self.assertIn('"status": "success"', recorded.content[0].text)
+
+
+if __name__ == "__main__":
+    unittest.main()

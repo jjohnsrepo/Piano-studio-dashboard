@@ -7,7 +7,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 DATA_DIR = Path(__file__).parent / "data"
-DB_PATH = DATA_DIR / "studio.db"
+DB_PATH = Path(os.getenv("PIANO_STUDIO_DB_PATH", DATA_DIR / "studio.db")).expanduser()
 
 MONTHS = [
     "January", "February", "March", "April", "May", "June",
@@ -27,7 +27,7 @@ def studio_today() -> date:
 
 
 def get_connection() -> sqlite3.Connection:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")

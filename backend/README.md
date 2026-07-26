@@ -49,6 +49,7 @@ Open **http://127.0.0.1:8000** — the API serves the built React app and `/api`
 ## Database
 
 Data is stored in `backend/data/studio.db` (created automatically on first run).
+Set `PIANO_STUDIO_DB_PATH` to an absolute path to use a different database file.
 
 ### Backup
 
@@ -69,3 +70,127 @@ cp ~/Backups/studio-backup.db data/studio.db
 ## Development
 
 Run the backend (port 8000) alongside the Vite frontend (`npm run dev` from project root). The frontend proxies `/api` requests to this server.
+
+## MCP server (OpenClaw)
+
+The backend includes a local-only MCP server that lets a trusted agent:
+
+- record a completed lesson and save the next lesson plan in one transaction;
+- list students scheduled during a selected week; and
+- list scheduled students whose payment is not marked paid for that week.
+
+The server supports two transports:
+
+- Streamable HTTP for OpenClaw running on another machine on the same LAN.
+- `stdio` when OpenClaw and the dashboard database are on the same machine.
+
+In both modes, the MCP process must run on the machine that holds the SQLite
+database. No REST API or Uvicorn process is required for MCP access.
+
+### Install
+
+Install the updated Python dependencies in the backend virtual environment:
+
+```bash
+cd backend
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Start it for another machine on your LAN
+
+On the machine containing the production database, start Streamable HTTP:
+
+```bash
+cd backend
+source .venv/bin/activate
+python mcp_server.py \
+  --transport streamable-http \
+  --host 0.0.0.0 \
+  --port 8002 \
+  --allowed-host SERVER_LAN_IP:8002
+```
+
+Replace `SERVER_LAN_IP` with this machine's stable LAN address. The explicit
+allowed host keeps the MCP SDK's DNS-rebinding protection enabled while accepting
+connections addressed to the LAN IP.
+
+The MCP URL is `http://SERVER_LAN_IP:8002/mcp`. Do not forward port `8002` on
+your router. Prefer a host firewall rule that permits the OpenClaw machine's IP
+and rejects other sources. This initial LAN server does not implement
+authentication, so every device that can reach the port can invoke its tools.
+
+On the OpenClaw machine, save and probe the server definition:
+
+```bash
+openclaw mcp set piano-studio '{
+  "url": "http://SERVER_LAN_IP:8002/mcp",
+  "transport": "streamable-http",
+  "toolFilter": {
+    "include": [
+      "record_lesson_and_plan_next",
+      "list_lessons_this_week",
+      "list_unpaid_students_this_week"
+    ]
+  }
+}'
+
+openclaw mcp doctor piano-studio --probe
+openclaw mcp tools piano-studio
+```
+
+Replace `SERVER_LAN_IP` with the database server's stable LAN address. If the
+probe fails, verify that the server process is still running and that the server
+firewall allows TCP port `8002` from the OpenClaw machine.
+
+### Same-machine stdio alternative
+
+Run these commands from the project root. Absolute paths are intentional: the
+OpenClaw process may have a different working directory from your shell.
+
+```bash
+openclaw mcp add piano-studio \
+  --command "$PWD/backend/.venv/bin/python" \
+  --arg "$PWD/backend/mcp_server.py" \
+  --cwd "$PWD/backend" \
+  --env "STUDIO_TIMEZONE=America/New_York" \
+  --env "PIANO_STUDIO_DB_PATH=$PWD/backend/data/studio.db" \
+  --include "record_lesson_and_plan_next,list_lessons_this_week,list_unpaid_students_this_week"
+```
+
+Check the saved definition and make a live stdio connection:
+
+```bash
+openclaw mcp status --verbose
+openclaw mcp doctor piano-studio --probe
+openclaw mcp tools piano-studio
+```
+
+If the tools do not appear in an agent session, confirm that the agent is using
+OpenClaw's `coding` or `messaging` tool profile. The `minimal` profile hides MCP
+tools. Also confirm that `bundle-mcp` has not been denied in the OpenClaw tool
+configuration, then run `openclaw mcp reload` or restart the owning OpenClaw
+process.
+
+The OS user running OpenClaw must have read/write permission for
+`backend/data/studio.db` and its containing `data` directory.
+
+### Tool behavior
+
+`record_lesson_and_plan_next` accepts an exact full student name or a unique first
+name. It refuses ambiguous names and never makes a fuzzy-name write. Dates must be
+passed as `YYYY-MM-DD`; OpenClaw should translate phrases such as "next Thursday"
+before calling the tool.
+
+The write tool is retry-safe for an identical lesson on the same date. If a
+different lesson already exists for that student and date, it returns a conflict
+without changing the lesson or next plan.
+
+Example requests:
+
+- "I finished Sarah's lesson. We covered D-major scales, and I assigned sonatina pages 4-6. Our next lesson is July 27, when I plan to introduce arpeggios."
+- "Which students do I teach this week?"
+- "Who has not paid for this week?"
+
+For LAN-only operation, do not publish either the REST API or MCP server through
+a public tunnel or router port-forward.
