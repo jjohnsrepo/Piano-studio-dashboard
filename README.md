@@ -16,7 +16,7 @@ It ships as a single Docker image: a FastAPI backend that serves both the REST A
 | **Lesson history** | Log past lessons with date, material taught, homework, and notes. Full CRUD on lesson records. |
 | **Payment dashboard** | Edit lesson billing details (rate, length, out-of-range flag). Track weekly tuition by calendar week within each month — amounts default to the student's rate. For out-of-range students, also track a monthly travel fee per month. |
 | **About & notes** | View and edit student profile details. Keep a dated log of free-form notes about the student. |
-| **Agent tools** | An optional MCP server lets an OpenClaw agent record completed lessons, plan the next lesson, and answer weekly schedule/payment questions over local stdio or LAN HTTP. |
+| **Agent tools** | An optional MCP server lets an OpenClaw agent search and update students, query schedules and lesson history, manage lesson plans, and track weekly payments over local stdio or LAN HTTP. |
 
 ## Tech Stack
 
@@ -167,7 +167,7 @@ piano-studio-dashboard/
 ├── backend/
 │   ├── main.py                 # FastAPI app, CORS, static file serving
 │   ├── mcp_server.py           # stdio/LAN HTTP MCP tools for OpenClaw
-│   ├── studio_service.py       # Atomic agent workflows and weekly queries
+│   ├── studio_service.py       # Validated agent workflows and database queries
 │   ├── database.py             # SQLite schema, migrations, helpers
 │   ├── schemas.py              # Pydantic models
 │   ├── routers/                # API route handlers

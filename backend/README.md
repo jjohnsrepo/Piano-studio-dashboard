@@ -73,11 +73,10 @@ Run the backend (port 8000) alongside the Vite frontend (`npm run dev` from proj
 
 ## MCP server (OpenClaw)
 
-The backend includes a local-only MCP server that lets a trusted agent:
-
-- record a completed lesson and save the next lesson plan in one transaction;
-- list students scheduled during a selected week; and
-- list scheduled students whose payment is not marked paid for that week.
+The backend includes a local-only MCP server that lets a trusted agent search and
+update student profiles, query scheduled or completed lessons, record completed
+lessons, manage active lesson plans, and query or correct weekly tuition payments.
+The original three convenience tools remain available for compatibility.
 
 The server supports two transports:
 
@@ -130,13 +129,22 @@ openclaw mcp set piano-studio '{
     "include": [
       "record_lesson_and_plan_next",
       "list_lessons_this_week",
-      "list_unpaid_students_this_week"
+      "list_unpaid_students_this_week",
+      "search_students",
+      "get_student",
+      "update_student",
+      "get_lessons_for_date_range",
+      "record_completed_lesson",
+      "get_lesson_plan",
+      "update_lesson_plan",
+      "get_payment_status",
+      "mark_payment"
     ]
   }
 }'
 
 openclaw mcp doctor piano-studio --probe
-openclaw mcp tools piano-studio
+openclaw mcp probe piano-studio --json
 ```
 
 Replace `SERVER_LAN_IP` with the database server's stable LAN address. If the
@@ -155,7 +163,7 @@ openclaw mcp add piano-studio \
   --cwd "$PWD/backend" \
   --env "STUDIO_TIMEZONE=America/New_York" \
   --env "PIANO_STUDIO_DB_PATH=$PWD/backend/data/studio.db" \
-  --include "record_lesson_and_plan_next,list_lessons_this_week,list_unpaid_students_this_week"
+  --include "search_students,get_student,update_student,get_lessons_for_date_range,record_completed_lesson,get_lesson_plan,update_lesson_plan,get_payment_status,mark_payment,record_lesson_and_plan_next,list_lessons_this_week,list_unpaid_students_this_week"
 ```
 
 Check the saved definition and make a live stdio connection:
@@ -163,7 +171,7 @@ Check the saved definition and make a live stdio connection:
 ```bash
 openclaw mcp status --verbose
 openclaw mcp doctor piano-studio --probe
-openclaw mcp tools piano-studio
+openclaw mcp probe piano-studio --json
 ```
 
 If the tools do not appear in an agent session, confirm that the agent is using
@@ -177,20 +185,38 @@ The OS user running OpenClaw must have read/write permission for
 
 ### Tool behavior
 
-`record_lesson_and_plan_next` accepts an exact full student name or a unique first
-name. It refuses ambiguous names and never makes a fuzzy-name write. Dates must be
-passed as `YYYY-MM-DD`; OpenClaw should translate phrases such as "next Thursday"
-before calling the tool.
+The nine composable tools are:
 
-The write tool is retry-safe for an identical lesson on the same date. If a
-different lesson already exists for that student and date, it returns a conflict
-without changing the lesson or next plan.
+- `search_students`, `get_student`, and `update_student` for student profiles;
+- `get_lessons_for_date_range` and `record_completed_lesson` for schedules and
+  lesson history;
+- `get_lesson_plan` and `update_lesson_plan` for the active plan; and
+- `get_payment_status` and `mark_payment` for weekly tuition.
+
+OpenClaw should call `search_students` first, then use the returned stable student
+ID for profile, lesson, plan, and payment operations. It must not guess an ID or
+silently choose between multiple students. Dates are `YYYY-MM-DD`; conversational
+dates such as "next Thursday" must be resolved before a tool call. Date ranges are
+inclusive and limited to 366 days. Payment weeks run Monday through Sunday.
+
+`record_lesson_and_plan_next` is the original all-in-one convenience tool. It
+accepts an exact full name or unique first name, records a completed lesson, and
+replaces the next lesson plan atomically. It refuses ambiguous matches.
+
+Both completed-lesson write tools are retry-safe for an identical lesson on the
+same date. If a different lesson already exists for that student and date, they
+return a conflict. `record_completed_lesson` preserves the active lesson plan
+unless `clear_lesson_plan` is explicitly true.
 
 Example requests:
 
-- "I finished Sarah's lesson. We covered D-major scales, and I assigned sonatina pages 4-6. Our next lesson is July 27, when I plan to introduce arpeggios."
-- "Which students do I teach this week?"
-- "Who has not paid for this week?"
+- "Find Sarah Johnson and show me her profile and current lesson plan."
+- "I finished Sarah's lesson. We covered D-major scales, and I assigned sonatina
+  pages 4-6. Preserve her current plan."
+- "Update Sarah's next plan: July 27, introduce arpeggios, and practice hands
+  separately."
+- "Which students do I teach between July 27 and July 31?"
+- "Who has not paid this week? Mark Sarah paid today."
 
 For LAN-only operation, do not publish either the REST API or MCP server through
 a public tunnel or router port-forward.

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import tempfile
 import unittest
@@ -63,11 +64,43 @@ class MCPServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
                     {
+                        "search_students",
+                        "get_student",
+                        "update_student",
+                        "get_lessons_for_date_range",
+                        "record_completed_lesson",
+                        "get_lesson_plan",
+                        "update_lesson_plan",
+                        "get_payment_status",
+                        "mark_payment",
                         "record_lesson_and_plan_next",
                         "list_lessons_this_week",
                         "list_unpaid_students_this_week",
                     },
                 )
+                required_fields = {
+                    "search_students": set(),
+                    "get_student": {"student_id"},
+                    "update_student": {"student_id"},
+                    "get_lessons_for_date_range": {"start_date", "end_date"},
+                    "record_completed_lesson": {"student_id"},
+                    "get_lesson_plan": {"student_id"},
+                    "update_lesson_plan": {"student_id"},
+                    "get_payment_status": set(),
+                    "mark_payment": {"student_id"},
+                    "record_lesson_and_plan_next": {
+                        "student_name",
+                        "next_lesson_date",
+                    },
+                    "list_lessons_this_week": set(),
+                    "list_unpaid_students_this_week": set(),
+                }
+                for tool in tools.tools:
+                    self.assertEqual(
+                        set(tool.inputSchema.get("required", [])),
+                        required_fields[tool.name],
+                        tool.name,
+                    )
                 record_tool = next(
                     tool
                     for tool in tools.tools
@@ -76,6 +109,24 @@ class MCPServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(
                     set(record_tool.inputSchema["required"]),
                     {"student_name", "next_lesson_date"},
+                )
+
+                search = await session.call_tool(
+                    "search_students", {"query": "Protocol Test", "limit": 5}
+                )
+                self.assertFalse(search.isError)
+                search_payload = json.loads(search.content[0].text)
+                self.assertEqual(search_payload["status"], "success")
+                self.assertEqual(search_payload["count"], 1)
+                student_id = search_payload["students"][0]["id"]
+
+                profile = await session.call_tool(
+                    "get_student", {"student_id": student_id}
+                )
+                self.assertFalse(profile.isError)
+                profile_payload = json.loads(profile.content[0].text)
+                self.assertEqual(
+                    profile_payload["student"]["name"], "Protocol Test Student"
                 )
 
                 weekly = await session.call_tool(
