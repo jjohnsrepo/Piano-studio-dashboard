@@ -11,7 +11,7 @@ import AppLayout, { EmptyState, ErrorState, LoadingState } from '../components/l
 import { formatDate, todayISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
 
-function LessonForm({ onClose, onSaved, studentId, initial, planPrefill, clearPlanAfterSave }) {
+function LessonForm({ onClose, onSaved, studentId, initial, planPrefill }) {
   const fromPlan = !initial?.id && planPrefill
   const [date, setDate] = useState(
     initial?.date || planPrefill?.scheduled_date || todayISO()
@@ -36,10 +36,7 @@ function LessonForm({ onClose, onSaved, studentId, initial, planPrefill, clearPl
       if (initial?.id) {
         await lessonsApi.update(initial.id, data)
       } else {
-        await lessonsApi.create(studentId, {
-          ...data,
-          clear_plan: Boolean(clearPlanAfterSave && fromPlan),
-        })
+        await lessonsApi.create(studentId, data)
       }
       onSaved()
       onClose()
@@ -280,7 +277,6 @@ export default function LessonHistoryPage() {
           onSaved={load}
           studentId={id}
           planPrefill={plan}
-          clearPlanAfterSave
         />
       )}
 

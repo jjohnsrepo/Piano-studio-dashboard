@@ -11,10 +11,10 @@ It ships as a single Docker image: a FastAPI backend that serves both the REST A
 | Area | What it does |
 |------|--------------|
 | **Student list** | Add, search, edit, and remove students. Each student stores name, age, parent/guardian, first lesson date, rate, lesson length, and whether they are out of teaching range. A badge shows whether the student has any overdue payments at a glance. |
-| **Student dashboard** | Hub for a single student with quick links to all related sections and a preview of the next lesson plan. |
-| **Lesson plan** | Draft what to teach, assign homework, and add notes for the upcoming lesson. One active plan per student. |
+| **Student dashboard** | Hub for a single student with quick links, an explicitly scheduled next lesson, and overdue-schedule visibility. |
+| **Lesson plan** | Explicitly schedule the next lesson and optionally draft what to teach, assign as homework, and remember. One active plan per student. |
 | **Lesson history** | Log past lessons with date, material taught, homework, and notes. Full CRUD on lesson records. |
-| **Payment dashboard** | Edit lesson billing details (rate, length, out-of-range flag). Track weekly tuition by calendar week within each month — amounts default to the student's rate. For out-of-range students, also track a monthly travel fee per month. |
+| **Payment dashboard** | Track weekly tuition only for explicitly scheduled or completed lessons and existing payment records. For out-of-range students, also track a monthly travel fee. |
 | **About & notes** | View and edit student profile details. Keep a dated log of free-form notes about the student. |
 | **Agent tools** | An optional MCP server lets an OpenClaw agent search and update students, query schedules and lesson history, manage lesson plans, and track weekly payments over local stdio or LAN HTTP. |
 
@@ -143,12 +143,16 @@ Browser (React SPA)
 5. **Database** — Each router reads and writes to SQLite via `backend/database.py`. Tables are created automatically on startup, with migrations for existing databases. Student records cascade-delete their related lessons, payments, travel fees, notes, and lesson plans.
 6. **Response** — JSON responses flow back through the API client to React state, and the UI re-renders with the updated data.
 
+The active lesson plan's optional `scheduled_date` is the only source of truth for
+the next lesson. First lesson date and typical frequency are profile metadata and
+never generate appointments or payment obligations.
+
 ### Data model
 
 ```
 students               (rate, lesson_length, out_of_teaching_range)
   ├── lessons          (past lesson records)
-  ├── lesson_plans     (one upcoming plan per student)
+  ├── lesson_plans     (one active plan and explicit next date per student)
   ├── payments         (per week, per month, per year)
   ├── travel_fees      (per month, per year — only for out-of-range students)
   └── student_notes    (dated free-form notes)

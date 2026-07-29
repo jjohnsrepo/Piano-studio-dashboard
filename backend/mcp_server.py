@@ -29,10 +29,12 @@ mcp = FastMCP(
     json_response=True,
     instructions=(
         "Tools for a piano teacher. Use search_students to obtain a student ID before "
-        "calling composable read or write tools. Use record_lesson_and_plan_next only after "
-        "the teacher says a lesson has finished and also provides the next plan. Dates must "
-        "be ISO YYYY-MM-DD. Never guess an ID or retry a write after not_found, conflict, "
-        "ambiguous, or validation_error; explain the issue and ask for clarification."
+        "calling composable read or write tools. lesson_plans.scheduled_date is the only "
+        "source of truth for a future lesson; typical frequency is informational, so never "
+        "infer or manufacture a date. Use record_lesson_and_plan_next only after the teacher "
+        "says a lesson has finished and also provides the next plan. Dates must be ISO "
+        "YYYY-MM-DD. Never guess an ID or retry a write after not_found, conflict, ambiguous, "
+        "or validation_error; explain the issue and ask for clarification."
     ),
 )
 
@@ -150,7 +152,8 @@ def update_student(
     """Partially update a student by ID.
 
     Omitted values are preserved. Use clear_fields to intentionally clear nullable
-    values. first_lesson_date must be ISO YYYY-MM-DD.
+    values. first_lesson_date must be ISO YYYY-MM-DD. lesson_interval records a
+    typical frequency only and never generates dates.
     """
     return update_student_service(
         student_id=student_id,
@@ -174,7 +177,7 @@ def get_lessons_for_date_range(
     kind: Literal["scheduled", "completed"] = "scheduled",
     student_id: str | None = None,
 ) -> dict:
-    """Get scheduled appointments or completed lesson history in an inclusive range.
+    """Get explicit active-plan dates or completed lesson history in an inclusive range.
 
     Dates must be ISO YYYY-MM-DD and the range cannot exceed 366 days. Optionally
     restrict the results to one student ID.
@@ -196,10 +199,11 @@ def record_completed_lesson(
     notes: str | None = None,
     clear_lesson_plan: bool = False,
 ) -> dict:
-    """Record a completed lesson by student ID without changing the next plan by default.
+    """Record a completed lesson and consume a plan scheduled for the same date.
 
-    lesson_date defaults to today. Set clear_lesson_plan only when the active plan was
-    consumed and should be removed. Identical retries do not create duplicates.
+    lesson_date defaults to today. A plan scheduled for the completed date is consumed
+    automatically; set clear_lesson_plan only to force-clear a plan on another date.
+    Identical retries do not create duplicates.
     """
     return record_completed_lesson_service(
         student_id=student_id,
@@ -229,8 +233,9 @@ def update_lesson_plan(
 ) -> dict:
     """Create or partially update a student's active lesson plan.
 
-    Omitted values are preserved. Use clear_fields to intentionally clear values.
-    scheduled_date must be ISO YYYY-MM-DD.
+    Omitted values are preserved. scheduled_date is the sole explicit future schedule.
+    Use clear_fields to intentionally clear values, including unscheduling with
+    clear_fields=["scheduled_date"]. scheduled_date must be ISO YYYY-MM-DD.
     """
     return update_lesson_plan_service(
         student_id=student_id,
@@ -248,10 +253,10 @@ def get_payment_status(
     student_id: str | None = None,
     status_filter: Literal["all", "paid", "unpaid"] = "all",
 ) -> dict:
-    """Get weekly tuition status for one or all scheduled students.
+    """Get weekly tuition status backed by explicit lesson or payment records.
 
-    reference_date selects its Monday-Sunday week and defaults to today. Travel fees
-    are not included.
+    reference_date selects its Monday-Sunday week and defaults to today. Only active
+    plan dates, completed lessons, or saved payment rows count. Travel fees are not included.
     """
     return get_payment_status_service(
         reference_date=reference_date,
@@ -288,7 +293,7 @@ def mark_payment(
 
 @mcp.tool()
 def list_lessons_this_week(reference_date: str | None = None) -> dict:
-    """List students with lessons in a Monday-Sunday week.
+    """List explicitly scheduled active plans in a Monday-Sunday week.
 
     reference_date must be ISO YYYY-MM-DD and defaults to today in STUDIO_TIMEZONE.
     """
@@ -297,7 +302,7 @@ def list_lessons_this_week(reference_date: str | None = None) -> dict:
 
 @mcp.tool()
 def list_unpaid_students_this_week(reference_date: str | None = None) -> dict:
-    """List this week's scheduled students whose weekly payment is not marked paid.
+    """List this week's explicit lesson/payment records not marked paid.
 
     This includes unpaid lessons later in the same Monday-Sunday week. reference_date
     must be ISO YYYY-MM-DD and defaults to today in STUDIO_TIMEZONE.

@@ -8,7 +8,21 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || `Request failed: ${res.status}`)
+    const detail = err.detail
+    const message = Array.isArray(detail)
+      ? detail
+          .map((item) => {
+            const field = Array.isArray(item.loc)
+              ? item.loc.filter((part) => part !== 'body').join('.')
+              : ''
+            return [field, item.msg].filter(Boolean).join(': ')
+          })
+          .filter(Boolean)
+          .join('; ')
+      : typeof detail === 'string'
+        ? detail
+        : detail?.message
+    throw new Error(message || `Request failed: ${res.status}`)
   }
 
   return res.json()

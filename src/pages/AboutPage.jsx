@@ -226,7 +226,7 @@ export default function AboutPage() {
             />
             <div className="flex flex-col gap-1.5">
               <label htmlFor="edit-lesson-interval" className="text-sm font-medium text-charcoal/80">
-                Lesson frequency
+                Typical frequency
               </label>
               <select
                 id="edit-lesson-interval"
@@ -266,7 +266,7 @@ export default function AboutPage() {
               <dd>{formatDate(student.first_lesson_date)}</dd>
             </div>
             <div className="flex gap-2">
-              <dt className="text-charcoal/50 w-36 shrink-0">Lesson Frequency</dt>
+              <dt className="text-charcoal/50 w-36 shrink-0">Typical Frequency</dt>
               <dd>{student.lesson_interval === 'biweekly' ? 'Bi-weekly' : 'Weekly'}</dd>
             </div>
           </dl>

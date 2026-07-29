@@ -7,12 +7,10 @@ from typing import Any, Optional
 from pydantic import ValidationError
 
 from database import (
-    due_weeks_up_to,
+    explicit_lesson_dates_for_week,
     get_connection,
-    get_schedule_anchors,
-    is_lesson_week,
-    is_week_paid,
-    lesson_date_for_week,
+    get_scheduled_lesson_date,
+    has_overdue_payments,
     studio_today,
     week_def_for_date,
 )
@@ -72,86 +70,49 @@ def _student_interval(row) -> str:
 
 
 def _compute_next_lesson_date(conn, row) -> Optional[str]:
-    plan = conn.execute(
-        "SELECT scheduled_date FROM lesson_plans WHERE student_id = ?", (row["id"],)
-    ).fetchone()
-    if plan and plan["scheduled_date"]:
-        return plan["scheduled_date"]
-    if not row["first_lesson_date"]:
-        return None
-
-    today = studio_today()
-    anchors = get_schedule_anchors(conn, row["id"], row["first_lesson_date"])
-    current_week_start = today - timedelta(days=today.weekday())
-    for week_offset in range(104):
-        week_start = current_week_start + timedelta(weeks=week_offset)
-        if not is_lesson_week(
-            week_start,
-            row["first_lesson_date"],
-            _student_interval(row),
-            anchors,
-        ):
-            continue
-        lesson_date = lesson_date_for_week(
-            week_start, row["first_lesson_date"], anchors
-        )
-        if lesson_date >= today:
-            return lesson_date.isoformat()
-    return None
+    scheduled = get_scheduled_lesson_date(conn, row["id"])
+    return scheduled.isoformat() if scheduled else None
 
 
 def _compute_has_overdue_payments(conn, row) -> bool:
-    first_lesson_date = row["first_lesson_date"]
-    if not first_lesson_date:
-        return False
-
-    today = studio_today()
-    anchors = get_schedule_anchors(conn, row["id"], first_lesson_date)
-    for year, month, week_meta in due_weeks_up_to(
-        first_lesson_date,
-        through=today - timedelta(days=1),
-        lesson_interval=_student_interval(row),
-        anchors=anchors,
-    ):
-        lesson_date = lesson_date_for_week(
-            date.fromisoformat(week_meta["week_start"]), first_lesson_date, anchors
-        )
-        if lesson_date < today and not is_week_paid(
-            conn, row["id"], year, month, week_meta
-        ):
-            return True
-
-    current_week_start = today - timedelta(days=today.weekday())
-    if is_lesson_week(
-        current_week_start,
-        first_lesson_date,
-        _student_interval(row),
-        anchors,
-    ):
-        lesson_date = lesson_date_for_week(
-            current_week_start, first_lesson_date, anchors
-        )
-        week_info = week_def_for_date(today)
-        if lesson_date <= today and week_info:
-            year, month, week_meta = week_info
-            if not is_week_paid(conn, row["id"], year, month, week_meta):
-                return True
-    return False
+    return has_overdue_payments(conn, row["id"])
 
 
 def _student_profile(conn, row) -> dict[str, Any]:
+    next_lesson_date = _compute_next_lesson_date(conn, row)
     return {
         "id": row["id"],
         "name": row["name"],
         "age": row["age"],
         "parent_name": row["parent_name"],
         "first_lesson_date": row["first_lesson_date"],
-        "next_lesson_date": _compute_next_lesson_date(conn, row),
+        "next_lesson_date": next_lesson_date,
+        "next_lesson_overdue": bool(
+            next_lesson_date
+            and date.fromisoformat(next_lesson_date) < studio_today()
+        ),
         "rate": row["rate"],
         "lesson_length": row["lesson_length"],
         "out_of_teaching_range": bool(row["out_of_teaching_range"]),
         "has_overdue_payments": _compute_has_overdue_payments(conn, row),
         "travel_fee_amount": row["travel_fee_amount"],
+        "lesson_interval": _student_interval(row),
+    }
+
+
+def _student_search_result(conn, row) -> dict[str, Any]:
+    next_lesson_date = _compute_next_lesson_date(conn, row)
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "parent_name": row["parent_name"],
+        "next_lesson_date": next_lesson_date,
+        "next_lesson_overdue": bool(
+            next_lesson_date
+            and date.fromisoformat(next_lesson_date) < studio_today()
+        ),
+        "rate": row["rate"],
+        "lesson_length": row["lesson_length"],
         "lesson_interval": _student_interval(row),
     }
 
@@ -224,18 +185,7 @@ def search_students(query: Optional[str] = None, limit: int = 25) -> dict[str, A
                 or normalized in _normalized_name(row["parent_name"] or "")
             ]
         rows = sorted(rows, key=lambda row: _student_sort_key(row["name"]))[:limit]
-        results = [
-            {
-                "id": row["id"],
-                "name": row["name"],
-                "parent_name": row["parent_name"],
-                "next_lesson_date": _compute_next_lesson_date(conn, row),
-                "rate": row["rate"],
-                "lesson_length": row["lesson_length"],
-                "lesson_interval": _student_interval(row),
-            }
-            for row in rows
-        ]
+        results = [_student_search_result(conn, row) for row in rows]
     return {
         "status": "success",
         "query": query,
@@ -376,39 +326,26 @@ def _plan_to_dict(row) -> dict[str, Any]:
 def _scheduled_lessons_for_range(
     conn, start: date, end: date, student_id: Optional[str] = None
 ) -> list[dict[str, Any]]:
+    sql = """SELECT students.*, lesson_plans.scheduled_date
+             FROM lesson_plans
+             JOIN students ON students.id = lesson_plans.student_id
+             WHERE lesson_plans.scheduled_date BETWEEN ? AND ?"""
+    values: list[Any] = [start.isoformat(), end.isoformat()]
     if student_id:
-        rows = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchall()
-    else:
-        rows = conn.execute("SELECT * FROM students").fetchall()
-    scheduled = []
-    first_week_start = start - timedelta(days=start.weekday())
-    last_week_start = end - timedelta(days=end.weekday())
-    for row in rows:
-        first_lesson_date = row["first_lesson_date"]
-        if not first_lesson_date:
-            continue
-        anchors = get_schedule_anchors(conn, row["id"], first_lesson_date)
-        week_start = first_week_start
-        while week_start <= last_week_start:
-            if is_lesson_week(
-                week_start,
-                first_lesson_date,
-                _student_interval(row),
-                anchors,
-            ):
-                lesson_date = lesson_date_for_week(week_start, first_lesson_date, anchors)
-                if start <= lesson_date <= end:
-                    scheduled.append(
-                        {
-                            "student_id": row["id"],
-                            "student_name": row["name"],
-                            "lesson_date": lesson_date.isoformat(),
-                            "lesson_length": row["lesson_length"],
-                            "rate": row["rate"],
-                            "lesson_interval": _student_interval(row),
-                        }
-                    )
-            week_start += timedelta(weeks=1)
+        sql += " AND students.id = ?"
+        values.append(student_id)
+    rows = conn.execute(sql, values).fetchall()
+    scheduled = [
+        {
+            "student_id": row["id"],
+            "student_name": row["name"],
+            "lesson_date": row["scheduled_date"],
+            "lesson_length": row["lesson_length"],
+            "rate": row["rate"],
+            "lesson_interval": _student_interval(row),
+        }
+        for row in rows
+    ]
     return sorted(
         scheduled,
         key=lambda item: (item["lesson_date"], _student_sort_key(item["student_name"])),
@@ -481,12 +418,33 @@ def _record_completed_lesson_with_conn(
         "SELECT * FROM lessons WHERE student_id = ? AND date = ? ORDER BY id",
         (student["id"], completed_on.isoformat()),
     ).fetchall()
+    plan = conn.execute(
+        "SELECT * FROM lesson_plans WHERE student_id = ?",
+        (student["id"],),
+    ).fetchone()
+    consumes_matching_plan = bool(
+        plan
+        and plan["scheduled_date"]
+        and plan["scheduled_date"] == completed_on.isoformat()
+    )
+    if consumes_matching_plan:
+        taught = taught if taught is not None else plan["taught"]
+        homework_assigned = (
+            homework_assigned if homework_assigned is not None else plan["homework"]
+        )
+        notes = notes if notes is not None else plan["notes"]
+    if not any((taught, homework_assigned, notes)) and not existing_lessons:
+        return {
+            "status": "validation_error",
+            "message": "Provide at least one completed-lesson detail: taught, homework_assigned, or notes.",
+        }
+
     matching = [
         row
         for row in existing_lessons
-        if row["taught"] == taught
-        and row["homework"] == homework_assigned
-        and row["notes"] == notes
+        if (taught is None or row["taught"] == taught)
+        and (homework_assigned is None or row["homework"] == homework_assigned)
+        and (notes is None or row["notes"] == notes)
     ]
     conflicting = [row for row in existing_lessons if row not in matching]
     if conflicting:
@@ -518,7 +476,8 @@ def _record_completed_lesson_with_conn(
         lesson = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
     else:
         lesson = matching[0]
-    if clear_lesson_plan:
+    lesson_plan_cleared = consumes_matching_plan or clear_lesson_plan
+    if lesson_plan_cleared:
         conn.execute("DELETE FROM lesson_plans WHERE student_id = ?", (student["id"],))
     return {
         "status": "success",
@@ -530,7 +489,7 @@ def _record_completed_lesson_with_conn(
         ),
         "student": _student_summary(student),
         "lesson": _lesson_to_dict(lesson),
-        "lesson_plan_cleared": clear_lesson_plan,
+        "lesson_plan_cleared": lesson_plan_cleared,
     }
 
 
@@ -549,12 +508,6 @@ def record_completed_lesson(
     taught = _clean_text(taught)
     homework_assigned = _clean_text(homework_assigned)
     notes = _clean_text(notes)
-    if not any((taught, homework_assigned, notes)):
-        return {
-            "status": "validation_error",
-            "message": "Provide at least one completed-lesson detail: taught, homework_assigned, or notes.",
-        }
-
     with get_connection() as conn:
         student = _get_student_row(conn, student_id)
         if student is None:
@@ -732,15 +685,29 @@ def _payment_for_week(conn, student_id: str, year: int, month: str, week_meta: d
 
 
 def _payment_entry(
-    student: dict[str, Any], payment, reference: date, year: int, month: str, week_meta: dict
+    student,
+    payment,
+    lesson_dates: list[date],
+    reference: date,
+    week_end: date,
+    year: int,
+    month: str,
+    week_meta: dict,
 ) -> dict[str, Any]:
     paid = bool(payment["paid"]) if payment else False
-    lesson_date_value = student["lesson_date"]
-    lesson_date_parsed = (
-        date.fromisoformat(lesson_date_value) if lesson_date_value is not None else None
+    due = (
+        min(lesson_dates) <= reference
+        if lesson_dates
+        else paid or week_end < reference
     )
     return {
-        **student,
+        "student_id": student["id"],
+        "student_name": student["name"],
+        "lesson_date": lesson_dates[0].isoformat() if lesson_dates else None,
+        "lesson_dates": [value.isoformat() for value in lesson_dates],
+        "lesson_length": student["lesson_length"],
+        "rate": student["rate"],
+        "lesson_interval": _student_interval(student),
         "year": year,
         "month": month,
         "week": week_meta["week"],
@@ -755,8 +722,8 @@ def _payment_entry(
             else student["rate"]
         ),
         "notes": payment["notes"] if payment else None,
-        "due": bool(lesson_date_parsed and lesson_date_parsed <= reference),
-        "upcoming": bool(lesson_date_parsed and lesson_date_parsed > reference),
+        "due": due,
+        "upcoming": not due,
     }
 
 
@@ -785,18 +752,33 @@ def get_payment_status(
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
-        scheduled = _scheduled_lessons_for_range(conn, week_start, week_end, student_id)
-        entries = [
-            _payment_entry(
-                student,
-                _payment_for_week(conn, student["student_id"], year, month, week_meta),
-                reference,
-                year,
-                month,
-                week_meta,
+        if student_id:
+            students = [_get_student_row(conn, student_id)]
+        else:
+            students = conn.execute("SELECT * FROM students").fetchall()
+        entries = []
+        for student in students:
+            payment = _payment_for_week(
+                conn, student["id"], year, month, week_meta
             )
-            for student in scheduled
-        ]
+            lesson_dates = explicit_lesson_dates_for_week(
+                conn, student["id"], week_start
+            )
+            if not lesson_dates and payment is None:
+                continue
+            entries.append(
+                _payment_entry(
+                    student,
+                    payment,
+                    lesson_dates,
+                    reference,
+                    week_end,
+                    year,
+                    month,
+                    week_meta,
+                )
+            )
+        entries.sort(key=lambda item: _student_sort_key(item["student_name"]))
     if status_filter == "paid":
         entries = [entry for entry in entries if entry["paid"]]
     elif status_filter == "unpaid":
@@ -847,12 +829,12 @@ def mark_payment(
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
-        scheduled = _scheduled_lessons_for_range(conn, week_start, week_end, student_id)
+        lesson_dates = explicit_lesson_dates_for_week(conn, student_id, week_start)
         existing = _payment_for_week(conn, student_id, year, month, week_meta)
-        if not scheduled and existing is None:
+        if not lesson_dates and existing is None:
             return {
                 "status": "validation_error",
-                "message": "No lesson is scheduled for this student in the selected week.",
+                "message": "No explicit lesson or payment exists for this student in the selected week.",
             }
 
         amount_value = (
@@ -914,16 +896,15 @@ def mark_payment(
         payment = conn.execute(
             "SELECT * FROM payments WHERE id = ?", (payment_id,)
         ).fetchone()
-        scheduled_entry = scheduled[0] if scheduled else {
-            "student_id": student["id"],
-            "student_name": student["name"],
-            "lesson_date": None,
-            "lesson_length": student["lesson_length"],
-            "rate": student["rate"],
-            "lesson_interval": _student_interval(student),
-        }
         entry = _payment_entry(
-            scheduled_entry, payment, reference, year, month, week_meta
+            student,
+            payment,
+            lesson_dates,
+            reference,
+            week_end,
+            year,
+            month,
+            week_meta,
         )
     return {
         "status": "success",
@@ -1063,7 +1044,7 @@ def list_unpaid_students_this_week(reference_date: Optional[str] = None) -> dict
         "reference_date": result["reference_date"],
         "week_start": result["week_start"],
         "week_end": result["week_end"],
-        "definition": "Scheduled this Monday-Sunday week and not marked paid for that week.",
+        "definition": "Explicit lesson or payment record in this Monday-Sunday week and not marked paid.",
         "count": len(students),
         "students": students,
     }

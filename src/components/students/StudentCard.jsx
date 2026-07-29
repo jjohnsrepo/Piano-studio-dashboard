@@ -26,22 +26,24 @@ export default function StudentCard({ student, onDelete }) {
           </span>
         </div>
         <div className="text-sm text-charcoal/60 mt-1 flex flex-wrap gap-x-4 gap-y-1">
-          {student.next_lesson_date && (
-            <span className="text-walnut font-medium flex items-center gap-2 flex-wrap">
-              Next lesson: {formatDate(student.next_lesson_date)}
+          {student.next_lesson_date ? (
+            <span className={`${student.next_lesson_overdue ? 'text-unpaid' : 'text-walnut'} font-medium flex items-center gap-2 flex-wrap`}>
+              {student.next_lesson_overdue ? 'Scheduled lesson overdue' : 'Next lesson'}: {formatDate(student.next_lesson_date)}
               {lessonThisWeek && (
                 <span className="text-xs font-semibold text-walnut bg-walnut/10 rounded-full px-2 py-0.5">
                   This week
                 </span>
               )}
             </span>
+          ) : (
+            <span className="text-charcoal/50">No lesson scheduled</span>
           )}
           {student.age != null && <span>Age {student.age}</span>}
           {student.rate != null && (
             <span>
               ${Number(student.rate).toFixed(2)} / lesson
               {student.lesson_interval === 'biweekly' && (
-                <span className="text-charcoal/50"> · Bi-weekly</span>
+                  <span className="text-charcoal/50"> · Typically bi-weekly</span>
               )}
             </span>
           )}

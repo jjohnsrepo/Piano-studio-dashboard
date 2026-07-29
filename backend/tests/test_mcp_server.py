@@ -3,7 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +23,8 @@ class MCPServerIntegrationTests(unittest.TestCase):
         self.db_path = Path(self.temp_dir.name) / "studio.db"
         database.DB_PATH = self.db_path
         database.init_db()
+        self.completed_date = database.studio_today() - timedelta(days=1)
+        self.next_date = database.studio_today() + timedelta(days=7)
         students.create_student(
             StudentCreate(
                 name="Protocol Test Student",
@@ -43,7 +45,7 @@ class MCPServerIntegrationTests(unittest.TestCase):
             lesson = conn.execute("SELECT * FROM lessons").fetchone()
             plan = conn.execute("SELECT * FROM lesson_plans").fetchone()
         self.assertEqual(lesson["taught"], "C-major scale")
-        self.assertEqual(plan["scheduled_date"], "2026-07-27")
+        self.assertEqual(plan["scheduled_date"], self.next_date.isoformat())
 
     async def _exercise_stdio_server(self):
         backend_dir = Path(__file__).resolve().parents[1]
@@ -128,9 +130,33 @@ class MCPServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(
                     profile_payload["student"]["name"], "Protocol Test Student"
                 )
+                self.assertIsNone(profile_payload["student"]["next_lesson_date"])
+
+                scheduled = await session.call_tool(
+                    "update_lesson_plan",
+                    {
+                        "student_id": student_id,
+                        "scheduled_date": self.completed_date.isoformat(),
+                        "taught": "C-major scale",
+                    },
+                )
+                self.assertFalse(scheduled.isError)
+
+                scheduled_profile = await session.call_tool(
+                    "get_student", {"student_id": student_id}
+                )
+                scheduled_payload = json.loads(scheduled_profile.content[0].text)
+                self.assertEqual(
+                    scheduled_payload["student"]["next_lesson_date"],
+                    self.completed_date.isoformat(),
+                )
+                self.assertTrue(
+                    scheduled_payload["student"]["next_lesson_overdue"]
+                )
 
                 weekly = await session.call_tool(
-                    "list_lessons_this_week", {"reference_date": "2026-07-22"}
+                    "list_lessons_this_week",
+                    {"reference_date": self.completed_date.isoformat()},
                 )
                 self.assertFalse(weekly.isError)
                 self.assertIn("Protocol Test Student", weekly.content[0].text)
@@ -139,10 +165,10 @@ class MCPServerIntegrationTests(unittest.TestCase):
                     "record_lesson_and_plan_next",
                     {
                         "student_name": "Protocol Test Student",
-                        "lesson_date": "2026-07-20",
+                        "lesson_date": self.completed_date.isoformat(),
                         "taught": "C-major scale",
                         "homework_assigned": "Practice hands separately",
-                        "next_lesson_date": "2026-07-27",
+                        "next_lesson_date": self.next_date.isoformat(),
                         "planned_teaching": "Hands together",
                     },
                 )

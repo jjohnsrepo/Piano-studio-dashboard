@@ -77,103 +77,108 @@ def weeks_for_year(year: int) -> int:
     return sum(len(weeks_for_month(year, month)) for month in MONTHS)
 
 
-def lesson_step_days(lesson_interval: str) -> int:
-    return 14 if lesson_interval == "biweekly" else 7
-
-
-def get_schedule_anchors(conn, student_id: str, first_lesson_date: Optional[str]) -> list[date]:
-    """Return forward-only cadence anchors, including the currently active plan.
-
-    An anchor applies from its calendar week onwards.  Keeping every recorded
-    lesson here prevents a later make-up lesson from rewriting earlier billing
-    periods.
-    """
-    if not first_lesson_date:
-        return []
-    anchors = [date.fromisoformat(first_lesson_date)]
-    rows = conn.execute(
-        "SELECT date FROM lessons WHERE student_id = ? ORDER BY date", (student_id,)
-    ).fetchall()
-    anchors.extend(date.fromisoformat(row["date"]) for row in rows)
-    plan = conn.execute(
+def get_scheduled_lesson_date(conn, student_id: str) -> Optional[date]:
+    """Return the one explicitly scheduled next lesson, if present."""
+    row = conn.execute(
         "SELECT scheduled_date FROM lesson_plans WHERE student_id = ?",
         (student_id,),
     ).fetchone()
-    if plan and plan["scheduled_date"]:
-        anchors.append(date.fromisoformat(plan["scheduled_date"]))
-    return sorted(set(anchors))
+    if row is None or not row["scheduled_date"]:
+        return None
+    return date.fromisoformat(row["scheduled_date"])
 
 
-def anchor_for_week(week_start: date, anchors: list[date], first_lesson_date: str) -> date:
-    applicable = [anchor for anchor in anchors if anchor - timedelta(days=anchor.weekday()) <= week_start]
-    return applicable[-1] if applicable else date.fromisoformat(first_lesson_date)
+def explicit_lesson_dates(
+    conn,
+    student_id: str,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+) -> list[date]:
+    """Return completed lesson dates plus the active explicitly scheduled date."""
+    clauses = ["student_id = ?"]
+    values: list[object] = [student_id]
+    if start is not None:
+        clauses.append("date >= ?")
+        values.append(start.isoformat())
+    if end is not None:
+        clauses.append("date <= ?")
+        values.append(end.isoformat())
+    rows = conn.execute(
+        f"SELECT date FROM lessons WHERE {' AND '.join(clauses)}",
+        values,
+    ).fetchall()
+    dates = {date.fromisoformat(row["date"]) for row in rows}
+    scheduled = get_scheduled_lesson_date(conn, student_id)
+    if scheduled is not None:
+        if (start is None or scheduled >= start) and (end is None or scheduled <= end):
+            dates.add(scheduled)
+    return sorted(dates)
 
 
-def is_lesson_week(
-    week_start: date,
-    first_lesson_date: str,
-    lesson_interval: str = "weekly",
-    anchors: Optional[list[date]] = None,
-) -> bool:
-    start = date.fromisoformat(first_lesson_date)
-    first_week_start = start - timedelta(days=start.weekday())
-    if week_start < first_week_start:
-        return False
-    if lesson_interval == "biweekly":
-        anchor = anchor_for_week(week_start, anchors or [start], first_lesson_date)
-        anchor_week_start = anchor - timedelta(days=anchor.weekday())
-        weeks_since = (week_start - anchor_week_start).days // 7
-        return weeks_since % 2 == 0
-    return True
+def explicit_lesson_dates_for_week(conn, student_id: str, week_start: date) -> list[date]:
+    return explicit_lesson_dates(
+        conn,
+        student_id,
+        start=week_start,
+        end=week_start + timedelta(days=6),
+    )
 
 
-def lesson_date_for_week(
-    week_start: date,
-    first_lesson_date: str,
-    anchors: Optional[list[date]] = None,
-) -> date:
-    anchor = anchor_for_week(week_start, anchors or [date.fromisoformat(first_lesson_date)], first_lesson_date)
-    return week_start + timedelta(days=anchor.weekday())
+def _payment_row_week_start(row) -> Optional[date]:
+    if row["week_start"]:
+        return date.fromisoformat(row["week_start"])
+    if row["month"] not in MONTH_INDEX:
+        return None
+    week_meta = next(
+        (
+            item
+            for item in weeks_for_month(row["year"], row["month"])
+            if item["week"] == row["week"]
+        ),
+        None,
+    )
+    return date.fromisoformat(week_meta["week_start"]) if week_meta else None
 
 
-def due_weeks_up_to(
-    first_lesson_date: Optional[str],
-    through: Optional[date] = None,
-    lesson_interval: str = "weekly",
-    anchors: Optional[list[date]] = None,
-) -> list[tuple[int, str, dict]]:
-    """Billing weeks with a scheduled lesson from first lesson through the current week."""
-    if not first_lesson_date:
-        return []
+def has_overdue_payments(conn, student_id: str, as_of: Optional[date] = None) -> bool:
+    """Check unpaid completed lessons dated on or before the reference date.
 
-    start = date.fromisoformat(first_lesson_date)
-    first_week_start = start - timedelta(days=start.weekday())
-    today = through or studio_today()
-    current_week_start = today - timedelta(days=today.weekday())
+    Active lesson plans are intentionally excluded: a stale plan has its own
+    scheduled-lesson warning and does not become a payment debt until the
+    lesson is recorded as completed. Saved legacy payment rows remain overdue
+    after their week ends so existing bookkeeping records keep their meaning.
+    """
+    reference = as_of or studio_today()
+    rows = conn.execute(
+        """SELECT date FROM lessons
+           WHERE student_id = ? AND date <= ?
+           ORDER BY date""",
+        (student_id, reference.isoformat()),
+    ).fetchall()
+    completed_dates = [date.fromisoformat(row["date"]) for row in rows]
+    for lesson_date in completed_dates:
+        week_info = week_def_for_date(lesson_date)
+        if week_info is None:
+            continue
+        year, month, week_meta = week_info
+        if not is_week_paid(conn, student_id, year, month, week_meta):
+            return True
 
-    result: list[tuple[int, str, dict]] = []
-    for year in range(first_week_start.year, today.year + 1):
-        for month in MONTHS:
-            month_num = MONTH_INDEX[month]
-            if year == first_week_start.year and month_num < first_week_start.month:
-                continue
-            if year == today.year and month_num > today.month:
-                continue
-            for week_def in weeks_for_month(year, month):
-                week_start = date.fromisoformat(week_def["week_start"])
-                if week_start < first_week_start:
-                    continue
-                if week_start > current_week_start:
-                    continue
-                if not is_lesson_week(
-                    week_start,
-                    first_lesson_date,
-                    lesson_interval,
-                    anchors,
-                ):
-                    continue
-                result.append((year, month, week_def))
-    return result
+    unpaid_rows = conn.execute(
+        "SELECT * FROM payments WHERE student_id = ? AND paid = 0",
+        (student_id,),
+    ).fetchall()
+    completed_week_starts = {
+        lesson_date - timedelta(days=lesson_date.weekday())
+        for lesson_date in completed_dates
+    }
+    for row in unpaid_rows:
+        week_start = _payment_row_week_start(row)
+        if week_start is None or week_start in completed_week_starts:
+            continue
+        if week_start + timedelta(days=6) < reference:
+            return True
+    return False
 
 
 def is_week_paid(conn, student_id: str, year: int, month: str, week_meta: dict) -> bool:

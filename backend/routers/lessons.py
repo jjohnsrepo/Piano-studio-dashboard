@@ -41,12 +41,36 @@ def create_lesson(student_id: str, body: LessonCreate):
     lesson_id = str(uuid.uuid4())
     with get_connection() as conn:
         ensure_student_exists(conn, student_id)
+        plan = conn.execute(
+            "SELECT * FROM lesson_plans WHERE student_id = ?",
+            (student_id,),
+        ).fetchone()
+        consumes_plan = bool(
+            plan
+            and plan["scheduled_date"]
+            and plan["scheduled_date"] == body.date.isoformat()
+        )
+        taught = (
+            plan["taught"]
+            if consumes_plan and "taught" not in body.model_fields_set
+            else body.taught
+        )
+        homework = (
+            plan["homework"]
+            if consumes_plan and "homework" not in body.model_fields_set
+            else body.homework
+        )
+        notes = (
+            plan["notes"]
+            if consumes_plan and "notes" not in body.model_fields_set
+            else body.notes
+        )
         conn.execute(
             """INSERT INTO lessons (id, student_id, date, taught, homework, notes)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (lesson_id, student_id, body.date.isoformat(), body.taught, body.homework, body.notes),
+            (lesson_id, student_id, body.date.isoformat(), taught, homework, notes),
         )
-        if body.clear_plan:
+        if consumes_plan or body.clear_plan:
             conn.execute("DELETE FROM lesson_plans WHERE student_id = ?", (student_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
@@ -61,18 +85,43 @@ def update_lesson(lesson_id: str, body: LessonUpdate):
             raise HTTPException(status_code=404, detail="Lesson not found")
 
         date_val = (
-            body.date.isoformat() if body.date is not None else None
-            if "date" in body.model_fields_set else existing["date"]
+            body.date.isoformat()
+            if "date" in body.model_fields_set
+            else existing["date"]
         )
-        taught = body.taught if "taught" in body.model_fields_set else existing["taught"]
-        homework = body.homework if "homework" in body.model_fields_set else existing["homework"]
-        notes = body.notes if "notes" in body.model_fields_set else existing["notes"]
+        plan = conn.execute(
+            "SELECT * FROM lesson_plans WHERE student_id = ?",
+            (existing["student_id"],),
+        ).fetchone()
+        consumes_plan = bool(
+            plan
+            and plan["scheduled_date"]
+            and plan["scheduled_date"] == date_val
+        )
+
+        def resolve_detail(field: str):
+            if field in body.model_fields_set:
+                return getattr(body, field)
+            if existing[field] not in (None, ""):
+                return existing[field]
+            if consumes_plan:
+                return plan[field]
+            return existing[field]
+
+        taught = resolve_detail("taught")
+        homework = resolve_detail("homework")
+        notes = resolve_detail("notes")
 
         conn.execute(
             """UPDATE lessons SET date = ?, taught = ?, homework = ?, notes = ?
                WHERE id = ?""",
             (date_val, taught, homework, notes, lesson_id),
         )
+        if consumes_plan:
+            conn.execute(
+                "DELETE FROM lesson_plans WHERE student_id = ?",
+                (existing["student_id"],),
+            )
         conn.commit()
         row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
     return row_to_lesson(row)

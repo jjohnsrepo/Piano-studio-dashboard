@@ -6,7 +6,7 @@ import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
-import { mondayOfWeekISO } from '../lib/constants'
+import { billingYearForDate, mondayOfWeekISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
 
 function StudentBillingInfo({ student, studentId, onSaved }) {
@@ -93,7 +93,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="lesson-interval" className="text-sm font-medium text-charcoal/80">
-              Lesson frequency
+              Typical frequency
             </label>
             <select
               id="lesson-interval"
@@ -153,7 +153,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
             </dd>
           </div>
           <div>
-            <dt className="text-charcoal/50 mb-1">Lesson Frequency</dt>
+            <dt className="text-charcoal/50 mb-1">Typical Frequency</dt>
             <dd className="font-medium text-lg text-charcoal">
               {student.lesson_interval === 'biweekly' ? 'Bi-weekly' : 'Weekly'}
             </dd>
@@ -423,19 +423,25 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
               asOfDate={asOfDate}
             />
           )}
-          {monthData.weeks.map((week) => (
-            <PaymentWeekRow
-              key={`${week.week_start}-${week.id || 'new'}-${defaultAmount ?? 'none'}`}
-              week={week}
-              month={monthData.month}
-              studentId={studentId}
-              year={year}
-              onUpdate={(updated) => onWeekUpdate(monthData.month, updated)}
-              defaultAmount={defaultAmount}
-              isCurrentWeek={week.week_start === currentWeekStart}
-              asOfDate={asOfDate}
-            />
-          ))}
+          {monthData.weeks.length === 0 ? (
+            <p className="px-2 py-3 text-sm text-charcoal/50">
+              No lesson or payment records this month.
+            </p>
+          ) : (
+            monthData.weeks.map((week) => (
+              <PaymentWeekRow
+                key={`${week.week_start}-${week.id || 'new'}-${defaultAmount ?? 'none'}`}
+                week={week}
+                month={monthData.month}
+                studentId={studentId}
+                year={year}
+                onUpdate={(updated) => onWeekUpdate(monthData.month, updated)}
+                defaultAmount={defaultAmount}
+                isCurrentWeek={week.week_start === currentWeekStart}
+                asOfDate={asOfDate}
+              />
+            ))
+          )}
         </div>
       )}
     </div>
@@ -447,9 +453,9 @@ export default function PaymentDashboardPage() {
   const { student, reload: reloadStudent } = useStudent(id)
   const [asOfDate, setAsOfDate] = useState(null)
   const currentDate = asOfDate ? new Date(`${asOfDate}T12:00:00`) : new Date()
-  const currentYear = currentDate.getFullYear()
   const currentWeekStart = mondayOfWeekISO(currentDate)
-  const [year, setYear] = useState(currentYear)
+  const currentBillingYear = billingYearForDate(currentDate)
+  const [year, setYear] = useState(currentBillingYear)
   const [months, setMonths] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -578,7 +584,7 @@ export default function PaymentDashboardPage() {
               defaultAmount={student?.rate ?? null}
               defaultTravelFeeAmount={student?.travel_fee_amount ?? null}
               isCurrentMonth={
-                year === currentYear &&
+                year === currentBillingYear &&
                 monthData.weeks.some((w) => w.week_start === currentWeekStart)
               }
               currentWeekStart={currentWeekStart}

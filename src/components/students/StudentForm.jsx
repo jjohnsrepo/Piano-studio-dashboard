@@ -127,7 +127,7 @@ export default function StudentForm({ open, onClose, onSaved }) {
         />
         <div className="flex flex-col gap-1.5">
           <label htmlFor="lesson-interval" className="text-sm font-medium text-charcoal/80">
-            Lesson frequency
+            Typical frequency
           </label>
           <select
             id="lesson-interval"

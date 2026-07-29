@@ -199,20 +199,32 @@ silently choose between multiple students. Dates are `YYYY-MM-DD`; conversationa
 dates such as "next Thursday" must be resolved before a tool call. Date ranges are
 inclusive and limited to 366 days. Payment weeks run Monday through Sunday.
 
+`lesson_plans.scheduled_date` is the only source of truth for a future lesson.
+First lesson date and typical weekly/biweekly frequency are informational only;
+neither the server nor an agent may infer a date from them. A plan without a date
+is allowed and means “No lesson scheduled.” A past plan date remains visible as
+overdue until it is completed, changed, or cleared.
+
 `record_lesson_and_plan_next` is the original all-in-one convenience tool. It
 accepts an exact full name or unique first name, records a completed lesson, and
 replaces the next lesson plan atomically. It refuses ambiguous matches.
 
 Both completed-lesson write tools are retry-safe for an identical lesson on the
 same date. If a different lesson already exists for that student and date, they
-return a conflict. `record_completed_lesson` preserves the active lesson plan
-unless `clear_lesson_plan` is explicitly true.
+return a conflict. Recording the explicitly scheduled lesson consumes its matching
+plan automatically and fills omitted completion details from that plan. Recording
+a lesson on another date preserves the active plan; `clear_lesson_plan=true` can
+still force-clear it.
+
+Weekly schedule and payment tools use explicit evidence only: an active scheduled
+plan, a completed lesson, or an existing payment row. Recurrence metadata never
+creates schedule entries or unpaid weeks.
 
 Example requests:
 
 - "Find Sarah Johnson and show me her profile and current lesson plan."
-- "I finished Sarah's lesson. We covered D-major scales, and I assigned sonatina
-  pages 4-6. Preserve her current plan."
+- "I finished Sarah's scheduled lesson. We covered D-major scales, and I assigned
+  sonatina pages 4-6. Consume that plan."
 - "Update Sarah's next plan: July 27, introduce arpeggios, and practice hands
   separately."
 - "Which students do I teach between July 27 and July 31?"

@@ -7,15 +7,7 @@ import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
-import { todayISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
-
-function addDays(isoDate, days) {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  const date = new Date(y, m - 1, d)
-  date.setDate(date.getDate() + days)
-  return date.toISOString().slice(0, 10)
-}
 
 export default function LessonPlanPage() {
   const { id } = useParams()
@@ -47,7 +39,7 @@ export default function LessonPlanPage() {
           setNotes(plan.notes || '')
           setHasPlan(true)
         } else {
-          setScheduledDate(addDays(todayISO(), 7))
+          setScheduledDate('')
           setHasPlan(false)
         }
       } catch (err) {
@@ -89,7 +81,7 @@ export default function LessonPlanPage() {
       setTaught('')
       setHomework('')
       setNotes('')
-      setScheduledDate(addDays(todayISO(), 7))
+      setScheduledDate('')
       setShowClearConfirm(false)
     } catch (err) {
       alert(err.message)
@@ -129,7 +121,7 @@ export default function LessonPlanPage() {
           <form onSubmit={handleSave} className="flex flex-col gap-4">
             <Input
               id="plan-date"
-              label="Scheduled Date"
+              label="Next Lesson Date (optional)"
               type="date"
               value={scheduledDate}
               onChange={(e) => setScheduledDate(e.target.value)}

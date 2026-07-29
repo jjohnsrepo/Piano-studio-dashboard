@@ -72,23 +72,26 @@ export default function StudentDashboardPage() {
 
   return (
     <AppLayout backTo="/" backLabel="Students" title={student.name}>
-      {!planLoading && plan && (
+      {!planLoading && (
         <Link to={`/students/${id}/plan`} className="block mb-6 no-underline text-inherit">
           <Card hoverable className="border-walnut/30 bg-walnut/5">
             <p className="text-xs font-medium text-walnut uppercase tracking-wide mb-1">
               Next lesson plan
             </p>
-            {plan.scheduled_date && (
-              <p className="text-sm text-charcoal/70 mb-2">
-                Scheduled: {formatDate(plan.scheduled_date)}
+            {plan?.scheduled_date ? (
+              <p className={`text-sm mb-2 ${student.next_lesson_overdue ? 'text-unpaid font-medium' : 'text-charcoal/70'}`}>
+                {student.next_lesson_overdue ? 'Scheduled lesson overdue' : 'Scheduled'}:{' '}
+                {formatDate(plan.scheduled_date)}
               </p>
+            ) : (
+              <p className="text-sm text-charcoal/60 mb-2">No lesson scheduled</p>
             )}
-            {plan.taught && (
+            {plan?.taught && (
               <p className="text-sm text-charcoal line-clamp-2">
                 <span className="text-charcoal/50">Teach:</span> {plan.taught}
               </p>
             )}
-            {!plan.taught && !plan.homework && (
+            {!plan?.taught && !plan?.homework && (
               <p className="text-sm text-charcoal/60">Tap to view or edit the plan</p>
             )}
           </Card>

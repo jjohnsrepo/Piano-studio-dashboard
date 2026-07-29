@@ -1,14 +1,14 @@
-from datetime import date
+from datetime import date as Date
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class StudentCreate(BaseModel):
     name: str
     age: Optional[int] = Field(default=None, ge=1, le=120)
     parent_name: Optional[str] = None
-    first_lesson_date: Optional[date] = None
+    first_lesson_date: Optional[Date] = None
     additional_notes: Optional[str] = None
     rate: Optional[float] = Field(default=None, ge=0)
     lesson_length: Optional[int] = Field(default=None, ge=1)
@@ -21,7 +21,7 @@ class StudentUpdate(BaseModel):
     name: Optional[str] = None
     age: Optional[int] = Field(default=None, ge=1, le=120)
     parent_name: Optional[str] = None
-    first_lesson_date: Optional[date] = None
+    first_lesson_date: Optional[Date] = None
     rate: Optional[float] = Field(default=None, ge=0)
     lesson_length: Optional[int] = Field(default=None, ge=1)
     out_of_teaching_range: Optional[bool] = None
@@ -34,8 +34,9 @@ class StudentResponse(BaseModel):
     name: str
     age: Optional[int] = None
     parent_name: Optional[str] = None
-    first_lesson_date: Optional[date] = None
-    next_lesson_date: Optional[date] = None
+    first_lesson_date: Optional[Date] = None
+    next_lesson_date: Optional[Date] = None
+    next_lesson_overdue: bool = False
     rate: Optional[float] = None
     lesson_length: Optional[int] = None
     out_of_teaching_range: bool = False
@@ -45,7 +46,7 @@ class StudentResponse(BaseModel):
 
 
 class LessonCreate(BaseModel):
-    date: date
+    date: Date
     taught: Optional[str] = None
     homework: Optional[str] = None
     notes: Optional[str] = None
@@ -53,16 +54,23 @@ class LessonCreate(BaseModel):
 
 
 class LessonUpdate(BaseModel):
-    date: Optional[date] = None
+    date: Optional[Date] = None
     taught: Optional[str] = None
     homework: Optional[str] = None
     notes: Optional[str] = None
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def reject_null_date(cls, value):
+        if value is None:
+            raise ValueError("date cannot be null; omit the field to keep the existing date")
+        return value
 
 
 class LessonResponse(BaseModel):
     id: str
     student_id: str
-    date: date
+    date: Date
     taught: Optional[str] = None
     homework: Optional[str] = None
     notes: Optional[str] = None
@@ -70,7 +78,7 @@ class LessonResponse(BaseModel):
 
 class PaymentUpdate(BaseModel):
     paid: bool
-    paid_date: Optional[date] = None
+    paid_date: Optional[Date] = None
     amount: Optional[float] = Field(default=None, ge=0)
     notes: Optional[str] = None
 
@@ -78,10 +86,10 @@ class PaymentUpdate(BaseModel):
 class PaymentWeekResponse(BaseModel):
     id: Optional[str] = None
     week: int
-    week_start: date
+    week_start: Date
     label: str
     paid: bool
-    paid_date: Optional[date] = None
+    paid_date: Optional[Date] = None
     amount: Optional[float] = None
     notes: Optional[str] = None
     lesson_week: bool = True
@@ -92,7 +100,7 @@ class PaymentWeekResponse(BaseModel):
 class TravelFeeResponse(BaseModel):
     id: Optional[str] = None
     paid: bool
-    paid_date: Optional[date] = None
+    paid_date: Optional[Date] = None
     amount: Optional[float] = None
     notes: Optional[str] = None
     due: bool = False
@@ -108,29 +116,29 @@ class MonthPaymentsResponse(BaseModel):
 
 
 class PaymentDashboardResponse(BaseModel):
-    as_of_date: date
+    as_of_date: Date
     months: list[MonthPaymentsResponse]
 
 
 class NoteCreate(BaseModel):
-    date: date
+    date: Date
     note: str
 
 
 class NoteUpdate(BaseModel):
-    date: Optional[date] = None
+    date: Optional[Date] = None
     note: Optional[str] = None
 
 
 class NoteResponse(BaseModel):
     id: str
     student_id: str
-    date: date
+    date: Date
     note: str
 
 
 class LessonPlanUpdate(BaseModel):
-    scheduled_date: Optional[date] = None
+    scheduled_date: Optional[Date] = None
     taught: Optional[str] = None
     homework: Optional[str] = None
     notes: Optional[str] = None
@@ -139,7 +147,7 @@ class LessonPlanUpdate(BaseModel):
 class LessonPlanResponse(BaseModel):
     id: str
     student_id: str
-    scheduled_date: Optional[date] = None
+    scheduled_date: Optional[Date] = None
     taught: Optional[str] = None
     homework: Optional[str] = None
     notes: Optional[str] = None

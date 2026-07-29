@@ -7,9 +7,7 @@ from datetime import timedelta
 from database import (
     MONTHS,
     get_connection,
-    get_schedule_anchors,
     init_db,
-    is_lesson_week,
     studio_today,
     weeks_for_month,
 )
@@ -56,6 +54,23 @@ def add_payment(conn, student_id, week_def, *, paid, amount, paid_date=None, not
     )
 
 
+def add_plan(conn, student_id, scheduled_date, taught):
+    conn.execute(
+        """INSERT INTO lesson_plans (
+               id, student_id, scheduled_date, taught, homework, notes, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (
+            str(uuid.uuid4()),
+            student_id,
+            scheduled_date.isoformat(),
+            taught,
+            "Demo practice goal",
+            "Synthetic demo plan",
+            f"{studio_today().isoformat()}T12:00:00+00:00",
+        ),
+    )
+
+
 def week_def_for(week_start):
     for week_def in weeks_for_month(week_start.year, MONTHS[week_start.month - 1]):
         if week_def["week_start"] == week_start.isoformat():
@@ -87,24 +102,35 @@ def seed_demo_data():
             conn, "Sofia Brooks", this_monday + timedelta(weeks=6) + timedelta(days=1), rate=50
         )
 
-        # Mateo's off-cadence make-up lesson demonstrates a prospective cadence shift.
-        add_lesson(conn, mateo, this_monday - timedelta(weeks=3) + timedelta(days=4), "Make-up lesson")
-        planned_date = this_monday + timedelta(weeks=2) + timedelta(days=4)
-        conn.execute(
-            """INSERT INTO lesson_plans (id, student_id, scheduled_date, taught, homework, notes, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid.uuid4()), mateo, planned_date.isoformat(), "Rhythm and sight reading", "Clapping drills", "Demo plan", f"{today.isoformat()}T12:00:00+00:00"),
+        add_plan(conn, avery, this_monday + timedelta(days=1), "Scales and repertoire")
+        add_plan(
+            conn,
+            mateo,
+            this_monday + timedelta(weeks=2, days=4),
+            "Rhythm and sight reading",
+        )
+        add_plan(
+            conn,
+            nora,
+            this_monday + timedelta(weeks=1, days=3),
+            "Recital preparation",
         )
 
-        for student_id, amount in ((avery, 55), (mateo, 65), (nora, 70)):
-            row = conn.execute(
-                "SELECT first_lesson_date, lesson_interval FROM students WHERE id = ?", (student_id,)
-            ).fetchone()
-            anchors = get_schedule_anchors(conn, student_id, row["first_lesson_date"])
+        for student_id, amount, lesson_day in (
+            (avery, 55, 1),
+            (mateo, 65, 4),
+            (nora, 70, 3),
+        ):
             for weeks_ago, paid in ((6, True), (4, True), (2, False)):
                 week_start = this_monday - timedelta(weeks=weeks_ago)
                 week_def = week_def_for(week_start)
-                if week_def and is_lesson_week(week_start, row["first_lesson_date"], row["lesson_interval"], anchors):
+                if week_def:
+                    add_lesson(
+                        conn,
+                        student_id,
+                        week_start + timedelta(days=lesson_day),
+                        "Synthetic completed lesson",
+                    )
                     add_payment(
                         conn, student_id, week_def, paid=paid, amount=amount,
                         paid_date=week_start + timedelta(days=2) if paid else None,

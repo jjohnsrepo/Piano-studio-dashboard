@@ -55,7 +55,12 @@ class StudioServiceTests(unittest.TestCase):
         )
 
     def test_records_completed_lesson_and_next_plan_atomically(self):
-        self.add_student("Sarah Jones")
+        student = self.add_student("Sarah Jones")
+        update_lesson_plan(
+            student.id,
+            scheduled_date="2026-07-20",
+            taught="Old active plan",
+        )
 
         result = record_lesson_and_plan_next(
             student_name="Sarah",
@@ -137,18 +142,20 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(lesson_count, 0)
 
     def test_lists_only_students_scheduled_in_selected_week(self):
-        self.add_student("Weekly Student")
-        self.add_student(
+        scheduled = self.add_student("Weekly Student")
+        metadata_only = self.add_student(
             "Off Week Student",
             first_lesson_date=date(2026, 7, 13),
             lesson_interval="biweekly",
         )
+        update_lesson_plan(scheduled.id, scheduled_date="2026-07-22")
 
         result = list_lessons_this_week("2026-07-22")
 
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["week_start"], "2026-07-20")
         self.assertEqual([item["name"] for item in result["students"]], ["Weekly Student"])
+        self.assertNotIn(metadata_only.id, [item["id"] for item in result["students"]])
 
     def test_unpaid_list_includes_upcoming_and_excludes_paid_students(self):
         unpaid = self.add_student(
@@ -157,6 +164,8 @@ class StudioServiceTests(unittest.TestCase):
         paid = self.add_student(
             "Paid Student", first_lesson_date=date(2026, 7, 24), rate=55
         )
+        update_lesson_plan(unpaid.id, scheduled_date="2026-07-24")
+        update_lesson_plan(paid.id, scheduled_date="2026-07-24")
         payments.upsert_payment(
             paid.id,
             2026,
@@ -192,8 +201,17 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(profile["student"]["name"], "Avery Stone")
         self.assertEqual(profile["student"]["parent_name"], "Morgan Stone")
         self.assertEqual(profile["student"]["rate"], 65)
+        self.assertIsNone(profile["student"]["next_lesson_date"])
+        self.assertFalse(profile["student"]["next_lesson_overdue"])
         self.assertEqual(get_student("missing")["status"], "not_found")
         self.assertEqual(search_students(limit=0)["status"], "validation_error")
+
+        overdue_date = (database.studio_today() - date.resolution).isoformat()
+        update_lesson_plan(student.id, scheduled_date=overdue_date)
+        overdue_profile = get_student(student.id)["student"]
+        self.assertEqual(overdue_profile["next_lesson_date"], overdue_date)
+        self.assertTrue(overdue_profile["next_lesson_overdue"])
+        self.assertTrue(search_students("morgan")["students"][0]["next_lesson_overdue"])
 
     def test_update_student_partial_clear_and_validation(self):
         student = students.create_student(
@@ -237,6 +255,8 @@ class StudioServiceTests(unittest.TestCase):
             lesson_date="2026-07-20",
             taught="Scales",
         )
+        update_lesson_plan(weekly.id, scheduled_date="2026-07-27")
+        update_lesson_plan(biweekly.id, scheduled_date="2026-07-28")
 
         scheduled = get_lessons_for_date_range("2026-07-20", "2026-07-31")
         completed = get_lessons_for_date_range(
@@ -247,9 +267,8 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(
             [(item["student_id"], item["lesson_date"]) for item in scheduled["lessons"]],
             [
-                (weekly.id, "2026-07-20"),
-                (biweekly.id, "2026-07-27"),
                 (weekly.id, "2026-07-27"),
+                (biweekly.id, "2026-07-28"),
             ],
         )
         self.assertEqual(completed["count"], 1)
@@ -289,16 +308,50 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(retry["status"], "success")
         self.assertTrue(retry["already_recorded"])
         self.assertEqual(conflict["status"], "conflict")
-        self.assertIsNotNone(get_lesson_plan(student.id)["plan"])
+        self.assertTrue(first["lesson_plan_cleared"])
+        self.assertIsNone(get_lesson_plan(student.id)["plan"])
 
-        cleared = record_completed_lesson(
+        update_lesson_plan(
+            student.id,
+            scheduled_date="2026-08-03",
+            taught="Future material",
+        )
+        backfilled = record_completed_lesson(
             student.id,
             lesson_date="2026-07-27",
             taught="Arpeggios",
+        )
+        self.assertFalse(backfilled["lesson_plan_cleared"])
+        self.assertEqual(
+            get_lesson_plan(student.id)["plan"]["scheduled_date"], "2026-08-03"
+        )
+
+        cleared = record_completed_lesson(
+            student.id,
+            lesson_date="2026-07-28",
+            taught="Sight reading",
             clear_lesson_plan=True,
         )
         self.assertTrue(cleared["lesson_plan_cleared"])
         self.assertIsNone(get_lesson_plan(student.id)["plan"])
+
+    def test_record_completed_lesson_uses_plan_details_and_retry_stays_safe(self):
+        student = self.add_student("Plan Detail Recorder")
+        update_lesson_plan(
+            student.id,
+            scheduled_date="2026-07-20",
+            taught="Planned scales",
+            homework="Planned practice",
+        )
+
+        first = record_completed_lesson(student.id, lesson_date="2026-07-20")
+        retry = record_completed_lesson(student.id, lesson_date="2026-07-20")
+
+        self.assertEqual(first["status"], "success")
+        self.assertEqual(first["lesson"]["taught"], "Planned scales")
+        self.assertTrue(first["lesson_plan_cleared"])
+        self.assertEqual(retry["status"], "success")
+        self.assertTrue(retry["already_recorded"])
 
     def test_get_and_update_lesson_plan_support_partial_updates_and_clears(self):
         student = self.add_student("Plan Student")
@@ -312,11 +365,14 @@ class StudioServiceTests(unittest.TestCase):
         )
         updated = update_lesson_plan(student.id, notes="Bring theory book")
         cleared = update_lesson_plan(student.id, clear_fields=["homework"])
+        unscheduled = update_lesson_plan(student.id, clear_fields=["scheduled_date"])
 
         self.assertEqual(created["status"], "success")
         self.assertEqual(updated["plan"]["taught"], "Scales")
         self.assertEqual(updated["plan"]["notes"], "Bring theory book")
         self.assertIsNone(cleared["plan"]["homework"])
+        self.assertIsNone(unscheduled["plan"]["scheduled_date"])
+        self.assertEqual(unscheduled["plan"]["taught"], "Scales")
         self.assertEqual(
             update_lesson_plan(student.id, clear_fields=["bad_field"])["status"],
             "validation_error",
@@ -329,6 +385,8 @@ class StudioServiceTests(unittest.TestCase):
         unpaid_student = self.add_student(
             "Unpaid Through MCP", first_lesson_date=date(2026, 7, 24), rate=60
         )
+        update_lesson_plan(paid_student.id, scheduled_date="2026-07-24")
+        update_lesson_plan(unpaid_student.id, scheduled_date="2026-07-24")
 
         marked = mark_payment(
             paid_student.id,
@@ -359,10 +417,19 @@ class StudioServiceTests(unittest.TestCase):
         self.assertIsNone(corrected["payment"]["paid_date"])
         self.assertIsNone(corrected["payment"]["notes"])
 
+        update_lesson_plan(paid_student.id, clear_fields=["scheduled_date"])
+        payment_only = get_payment_status(
+            "2026-07-20", paid_student.id, status_filter="unpaid"
+        )
+        self.assertEqual(payment_only["count"], 1)
+        self.assertTrue(payment_only["payments"][0]["payment_record_exists"])
+        self.assertEqual(payment_only["payments"][0]["lesson_dates"], [])
+
     def test_mark_payment_handles_week_that_crosses_month_boundary(self):
         student = self.add_student(
             "Month Boundary", first_lesson_date=date(2026, 7, 31), rate=70
         )
+        update_lesson_plan(student.id, scheduled_date="2026-07-31")
 
         result = mark_payment(
             student.id,
@@ -377,6 +444,21 @@ class StudioServiceTests(unittest.TestCase):
             get_payment_status("2026-08-01", student.id)["payments"][0]["paid"],
             True,
         )
+
+    def test_new_year_week_belongs_to_the_year_containing_its_monday(self):
+        student = self.add_student("New Year Boundary")
+        update_lesson_plan(student.id, scheduled_date="2027-01-01")
+
+        prior_year = payments.list_payments(student.id, 2026)
+        next_year = payments.list_payments(student.id, 2027)
+        prior_weeks = [week for month in prior_year.months for week in month.weeks]
+        next_weeks = [week for month in next_year.months for week in month.weeks]
+        mcp_status = get_payment_status("2027-01-01", student.id)
+
+        self.assertEqual([week.week_start.isoformat() for week in prior_weeks], ["2026-12-28"])
+        self.assertEqual(next_weeks, [])
+        self.assertEqual(mcp_status["week_start"], "2026-12-28")
+        self.assertEqual(mcp_status["payments"][0]["year"], 2026)
 
 
 if __name__ == "__main__":

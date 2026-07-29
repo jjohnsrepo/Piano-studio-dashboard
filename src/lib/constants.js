@@ -34,6 +34,10 @@ export function mondayOfWeekISO(input) {
   return `${y}-${m}-${dd}`
 }
 
+export function billingYearForDate(input) {
+  return Number(mondayOfWeekISO(input).slice(0, 4))
+}
+
 export function isThisWeek(dateStr) {
   if (!dateStr) return false
   const [year, month, day] = dateStr.split('-').map(Number)
