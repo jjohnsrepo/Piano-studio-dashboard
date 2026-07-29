@@ -9,17 +9,23 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from database import init_db
 from studio_service import (
+    add_student_material as add_student_material_service,
+    archive_student as archive_student_service,
     get_lesson_plan as get_lesson_plan_service,
     get_lessons_for_date_range as get_lessons_for_date_range_service,
     get_payment_status as get_payment_status_service,
     get_student as get_student_service,
+    get_student_status_history as get_student_status_history_service,
     list_lessons_this_week as list_lessons_this_week_service,
+    list_student_materials as list_student_materials_service,
     list_unpaid_students_this_week as list_unpaid_students_this_week_service,
     mark_payment as mark_payment_service,
     record_completed_lesson as record_completed_lesson_service,
     record_lesson_and_plan_next as record_lesson_and_plan_next_service,
+    restore_student as restore_student_service,
     search_students as search_students_service,
     update_lesson_plan as update_lesson_plan_service,
+    update_student_material as update_student_material_service,
     update_student as update_student_service,
 )
 
@@ -31,10 +37,16 @@ mcp = FastMCP(
         "Tools for a piano teacher. Use search_students to obtain a student ID before "
         "calling composable read or write tools. lesson_plans.scheduled_date is the only "
         "source of truth for a future lesson; typical frequency is informational, so never "
-        "infer or manufacture a date. Use record_lesson_and_plan_next only after the teacher "
+        "infer or manufacture a date. For repertoire, completed means passed off, while "
+        "dropped means work stopped without completion. Add a new material record when a "
+        "student revisits something, and never infer missing historical dates or repertoire "
+        "changes from lesson text. Use record_lesson_and_plan_next only after the teacher "
         "says a lesson has finished and also provides the next plan. Dates must be ISO "
-        "YYYY-MM-DD. Never guess an ID or retry a write after not_found, conflict, ambiguous, "
-        "or validation_error; explain the issue and ask for clarification."
+        "YYYY-MM-DD. Student searches return active students by default. Archived students "
+        "are read-only and excluded from schedules and payment calculations until restored. "
+        "Use the lifecycle tools for archive/restore actions; permanent deletion is never "
+        "available through MCP. Never guess an ID or retry a write after not_found, conflict, "
+        "ambiguous, or validation_error; explain the issue and ask for clarification."
     ),
 )
 
@@ -110,19 +122,54 @@ def record_lesson_and_plan_next(
 
 
 @mcp.tool()
-def search_students(query: str | None = None, limit: int = 25) -> dict:
+def search_students(
+    query: str | None = None,
+    limit: int = 25,
+    status_filter: Literal["active", "archived", "all"] = "active",
+) -> dict:
     """Search students by student or parent name and return stable student IDs.
 
-    An empty query lists students. Use the returned ID for subsequent read and write
-    tools. limit must be between 1 and 100.
+    An empty query lists students. Active students are returned by default; set
+    status_filter to archived or all only when lifecycle/history work requires it.
+    Use the returned ID for subsequent tools. limit must be between 1 and 100.
     """
-    return search_students_service(query=query, limit=limit)
+    return search_students_service(
+        query=query,
+        limit=limit,
+        status_filter=status_filter,
+    )
 
 
 @mcp.tool()
 def get_student(student_id: str) -> dict:
     """Get a complete student profile by the ID returned from search_students."""
     return get_student_service(student_id)
+
+
+@mcp.tool()
+def archive_student(student_id: str, reason: str | None = None) -> dict:
+    """Archive an active student while preserving every studio record.
+
+    Archived students become read-only and leave active schedules and payment
+    calculations. reason is optional and is retained in the lifecycle history.
+    """
+    return archive_student_service(student_id=student_id, reason=reason)
+
+
+@mcp.tool()
+def restore_student(student_id: str, reason: str | None = None) -> dict:
+    """Restore an archived student to the active teaching pool.
+
+    Any preserved lesson plan becomes active again. reason is optional and is
+    retained in the lifecycle history.
+    """
+    return restore_student_service(student_id=student_id, reason=reason)
+
+
+@mcp.tool()
+def get_student_status_history(student_id: str) -> dict:
+    """List immutable archive and restore events for one student."""
+    return get_student_status_history_service(student_id=student_id)
 
 
 @mcp.tool()
@@ -242,6 +289,88 @@ def update_lesson_plan(
         scheduled_date=scheduled_date,
         taught=taught,
         homework=homework,
+        notes=notes,
+        clear_fields=clear_fields,
+    )
+
+
+@mcp.tool()
+def list_student_materials(
+    student_id: str,
+    status_filter: Literal["all", "in_progress", "completed", "dropped"] = "all",
+    item_type: Literal["piece", "method_book"] | None = None,
+) -> dict:
+    """List a student's pieces and method books by stable student ID.
+
+    Use status_filter or item_type to narrow the teaching history. The returned
+    material IDs are required for updates.
+    """
+    return list_student_materials_service(
+        student_id=student_id,
+        status_filter=status_filter,
+        item_type=item_type,
+    )
+
+
+@mcp.tool()
+def add_student_material(
+    student_id: str,
+    title: str,
+    item_type: Literal["piece", "method_book"],
+    composer_author: str | None = None,
+    started_date: str | None = None,
+    status: Literal["in_progress", "completed", "dropped"] = "in_progress",
+    ended_date: str | None = None,
+    notes: str | None = None,
+) -> dict:
+    """Add one distinct study period for a piece or method book.
+
+    Dates are optional ISO YYYY-MM-DD values. completed means passed off;
+    dropped means stopped without completion. Add another record instead of
+    overwriting history when a student revisits the same material.
+    """
+    return add_student_material_service(
+        student_id=student_id,
+        title=title,
+        item_type=item_type,
+        composer_author=composer_author,
+        started_date=started_date,
+        status=status,
+        ended_date=ended_date,
+        notes=notes,
+    )
+
+
+@mcp.tool()
+def update_student_material(
+    student_id: str,
+    material_id: str,
+    title: str | None = None,
+    item_type: Literal["piece", "method_book"] | None = None,
+    composer_author: str | None = None,
+    started_date: str | None = None,
+    status: Literal["in_progress", "completed", "dropped"] | None = None,
+    ended_date: str | None = None,
+    notes: str | None = None,
+    clear_fields: list[
+        Literal["composer_author", "started_date", "ended_date", "notes"]
+    ]
+    | None = None,
+) -> dict:
+    """Partially update a material returned by list_student_materials.
+
+    Omitted values are preserved. Use clear_fields for intentional nulls. Both
+    IDs are required to prevent changing another student's similarly named item.
+    """
+    return update_student_material_service(
+        student_id=student_id,
+        material_id=material_id,
+        title=title,
+        item_type=item_type,
+        composer_author=composer_author,
+        started_date=started_date,
+        status=status,
+        ended_date=ended_date,
         notes=notes,
         clear_fields=clear_fields,
     )

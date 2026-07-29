@@ -14,9 +14,10 @@ It ships as a single Docker image: a FastAPI backend that serves both the REST A
 | **Student dashboard** | Hub for a single student with quick links, an explicitly scheduled next lesson, and overdue-schedule visibility. |
 | **Lesson plan** | Explicitly schedule the next lesson and optionally draft what to teach, assign as homework, and remember. One active plan per student. |
 | **Lesson history** | Log past lessons with date, material taught, homework, and notes. Full CRUD on lesson records. |
+| **Repertoire & books** | Track every piece and method book as in progress, completed, or dropped, with optional start and end dates. Revisited material remains a separate study period. |
 | **Payment dashboard** | Track weekly tuition only for explicitly scheduled or completed lessons and existing payment records. For out-of-range students, also track a monthly travel fee. |
 | **About & notes** | View and edit student profile details. Keep a dated log of free-form notes about the student. |
-| **Agent tools** | An optional MCP server lets an OpenClaw agent search and update students, query schedules and lesson history, manage lesson plans, and track weekly payments over local stdio or LAN HTTP. |
+| **Agent tools** | An optional MCP server lets an OpenClaw agent search and update students, query schedules and lesson history, manage lesson plans and material history, and track weekly payments over local stdio or LAN HTTP. |
 
 ## Tech Stack
 
@@ -140,7 +141,7 @@ Browser (React SPA)
 2. **API calls** — Page components call helper functions in `src/api/client.js`, which send JSON requests to `/api/*` endpoints.
 3. **Single origin** — In production (the Docker image), FastAPI serves the built React app from `dist/` and the `/api` routes on the same port, so there is no CORS or proxy to configure.
 4. **API layer** — FastAPI routers in `backend/routers/` handle CRUD for students, lessons, lesson plans, payments (including travel fees), and notes. Pydantic schemas in `backend/schemas.py` validate incoming and outgoing data.
-5. **Database** — Each router reads and writes to SQLite via `backend/database.py`. Tables are created automatically on startup, with migrations for existing databases. Student records cascade-delete their related lessons, payments, travel fees, notes, and lesson plans.
+5. **Database** — Each router reads and writes to SQLite via `backend/database.py`. Tables are created automatically on startup, with migrations for existing databases. Students are archived before deletion; confirmed permanent deletion cascades through lessons, plans, payments, fees, notes, materials, and lifecycle history.
 6. **Response** — JSON responses flow back through the API client to React state, and the UI re-renders with the updated data.
 
 The active lesson plan's optional `scheduled_date` is the only source of truth for
@@ -155,7 +156,9 @@ students               (rate, lesson_length, out_of_teaching_range)
   ├── lesson_plans     (one active plan and explicit next date per student)
   ├── payments         (per week, per month, per year)
   ├── travel_fees      (per month, per year — only for out-of-range students)
-  └── student_notes    (dated free-form notes)
+  ├── student_notes    (dated free-form notes)
+  ├── student_materials (pieces and method-book study periods)
+  └── student_status_events (immutable archive/restore history)
 ```
 
 ## Project Structure

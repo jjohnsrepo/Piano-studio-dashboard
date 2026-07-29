@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException
 
 from database import get_connection
+from routers.student_access import ensure_related_student_active, ensure_student_active
 from schemas import LessonCreate, LessonResponse, LessonUpdate
 
 router = APIRouter(tags=["lessons"])
@@ -40,7 +41,7 @@ def list_lessons(student_id: str):
 def create_lesson(student_id: str, body: LessonCreate):
     lesson_id = str(uuid.uuid4())
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         plan = conn.execute(
             "SELECT * FROM lesson_plans WHERE student_id = ?",
             (student_id,),
@@ -83,6 +84,7 @@ def update_lesson(lesson_id: str, body: LessonUpdate):
         existing = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Lesson not found")
+        ensure_related_student_active(conn, "lessons", lesson_id, "Lesson")
 
         date_val = (
             body.date.isoformat()
@@ -130,8 +132,6 @@ def update_lesson(lesson_id: str, body: LessonUpdate):
 @router.delete("/api/lessons/{lesson_id}", status_code=204)
 def delete_lesson(lesson_id: str):
     with get_connection() as conn:
-        existing = conn.execute("SELECT id FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Lesson not found")
+        ensure_related_student_active(conn, "lessons", lesson_id, "Lesson")
         conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
         conn.commit()

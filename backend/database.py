@@ -108,7 +108,14 @@ def explicit_lesson_dates(
         values,
     ).fetchall()
     dates = {date.fromisoformat(row["date"]) for row in rows}
-    scheduled = get_scheduled_lesson_date(conn, student_id)
+    student = conn.execute(
+        "SELECT archived_at FROM students WHERE id = ?", (student_id,)
+    ).fetchone()
+    scheduled = (
+        get_scheduled_lesson_date(conn, student_id)
+        if student is not None and student["archived_at"] is None
+        else None
+    )
     if scheduled is not None:
         if (start is None or scheduled >= start) and (end is None or scheduled <= end):
             dates.add(scheduled)
@@ -265,7 +272,8 @@ def init_db() -> None:
                 first_lesson_date TEXT,
                 rate REAL,
                 lesson_length INTEGER,
-                out_of_teaching_range INTEGER NOT NULL DEFAULT 0
+                out_of_teaching_range INTEGER NOT NULL DEFAULT 0,
+                archived_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS lessons (
@@ -301,6 +309,36 @@ def init_db() -> None:
                 FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS student_materials (
+                id TEXT PRIMARY KEY,
+                student_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                item_type TEXT NOT NULL CHECK (item_type IN ('piece', 'method_book')),
+                composer_author TEXT,
+                started_date TEXT,
+                status TEXT NOT NULL DEFAULT 'in_progress'
+                    CHECK (status IN ('in_progress', 'completed', 'dropped')),
+                ended_date TEXT,
+                notes TEXT,
+                FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_student_materials_student_status
+                ON student_materials(student_id, status);
+
+            CREATE TABLE IF NOT EXISTS student_status_events (
+                id TEXT PRIMARY KEY,
+                student_id TEXT NOT NULL,
+                event_type TEXT NOT NULL CHECK (event_type IN ('archived', 'restored')),
+                occurred_at TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('web', 'mcp')),
+                reason TEXT,
+                FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_student_status_events_student_time
+                ON student_status_events(student_id, occurred_at DESC);
+
             CREATE TABLE IF NOT EXISTS lesson_plans (
                 id TEXT PRIMARY KEY,
                 student_id TEXT NOT NULL UNIQUE,
@@ -328,6 +366,7 @@ def init_db() -> None:
         _migrate_payments_table(conn)
         _migrate_lesson_plans_table(conn)
         _migrate_student_billing_fields(conn)
+        _migrate_student_archive_fields(conn)
         _migrate_travel_fees_table(conn)
         conn.commit()
 
@@ -348,6 +387,15 @@ def _migrate_student_billing_fields(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE students ADD COLUMN lesson_interval TEXT NOT NULL DEFAULT 'weekly'"
         )
+
+
+def _migrate_student_archive_fields(conn: sqlite3.Connection) -> None:
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(students)").fetchall()}
+    if "archived_at" not in cols:
+        conn.execute("ALTER TABLE students ADD COLUMN archived_at TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_students_archived_at ON students(archived_at)"
+    )
 
 def _migrate_travel_fees_table(conn: sqlite3.Connection) -> None:
     tables = {

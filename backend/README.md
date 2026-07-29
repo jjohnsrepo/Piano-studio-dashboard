@@ -75,7 +75,8 @@ Run the backend (port 8000) alongside the Vite frontend (`npm run dev` from proj
 
 The backend includes a local-only MCP server that lets a trusted agent search and
 update student profiles, query scheduled or completed lessons, record completed
-lessons, manage active lesson plans, and query or correct weekly tuition payments.
+lessons, manage active lesson plans, maintain repertoire and method-book history,
+and query or correct weekly tuition payments.
 The original three convenience tools remain available for compatibility.
 
 The server supports two transports:
@@ -138,7 +139,13 @@ openclaw mcp set piano-studio '{
       "get_lesson_plan",
       "update_lesson_plan",
       "get_payment_status",
-      "mark_payment"
+      "mark_payment",
+      "list_student_materials",
+      "add_student_material",
+      "update_student_material",
+      "archive_student",
+      "restore_student",
+      "get_student_status_history"
     ]
   }
 }'
@@ -163,7 +170,7 @@ openclaw mcp add piano-studio \
   --cwd "$PWD/backend" \
   --env "STUDIO_TIMEZONE=America/New_York" \
   --env "PIANO_STUDIO_DB_PATH=$PWD/backend/data/studio.db" \
-  --include "search_students,get_student,update_student,get_lessons_for_date_range,record_completed_lesson,get_lesson_plan,update_lesson_plan,get_payment_status,mark_payment,record_lesson_and_plan_next,list_lessons_this_week,list_unpaid_students_this_week"
+  --include "search_students,get_student,update_student,get_lessons_for_date_range,record_completed_lesson,get_lesson_plan,update_lesson_plan,get_payment_status,mark_payment,list_student_materials,add_student_material,update_student_material,archive_student,restore_student,get_student_status_history,record_lesson_and_plan_next,list_lessons_this_week,list_unpaid_students_this_week"
 ```
 
 Check the saved definition and make a live stdio connection:
@@ -185,13 +192,17 @@ The OS user running OpenClaw must have read/write permission for
 
 ### Tool behavior
 
-The nine composable tools are:
+The fifteen composable tools are:
 
 - `search_students`, `get_student`, and `update_student` for student profiles;
 - `get_lessons_for_date_range` and `record_completed_lesson` for schedules and
   lesson history;
 - `get_lesson_plan` and `update_lesson_plan` for the active plan; and
-- `get_payment_status` and `mark_payment` for weekly tuition.
+- `get_payment_status` and `mark_payment` for weekly tuition; and
+- `list_student_materials`, `add_student_material`, and
+  `update_student_material` for repertoire and method-book history; and
+- `archive_student`, `restore_student`, and `get_student_status_history` for the
+  student lifecycle.
 
 OpenClaw should call `search_students` first, then use the returned stable student
 ID for profile, lesson, plan, and payment operations. It must not guess an ID or
@@ -220,6 +231,18 @@ Weekly schedule and payment tools use explicit evidence only: an active schedule
 plan, a completed lesson, or an existing payment row. Recurrence metadata never
 creates schedule entries or unpaid weeks.
 
+Student searches return active students by default. Archiving preserves every
+student record and the active plan, but makes the student read-only and suspends
+them from active schedules and payment calculations. Search with
+`status_filter="archived"` before restoring or reviewing lifecycle history.
+Permanent deletion is intentionally unavailable through MCP.
+
+Material records use `in_progress`, `completed`, or `dropped`. Completed means
+passed off or successfully finished; dropped means work stopped without completion.
+Dates may be unknown and must never be invented. When a student revisits the same
+piece or book, add a new material record instead of overwriting the earlier study
+period. Lesson text does not change material records automatically.
+
 Example requests:
 
 - "Find Sarah Johnson and show me her profile and current lesson plan."
@@ -229,6 +252,11 @@ Example requests:
   separately."
 - "Which students do I teach between July 27 and July 31?"
 - "Who has not paid this week? Mark Sarah paid today."
+- "Show Sarah's current pieces and method books."
+- "Sarah passed off Minuet in G today. Mark that exact material completed."
+- "Sarah is returning to Minuet in G; create a new study period starting today."
+- "Archive Sarah because she is taking the fall semester off."
+- "Find archived Sarah, show her status history, and restore her to active lessons."
 
 For LAN-only operation, do not publish either the REST API or MCP server through
 a public tunnel or router port-forward.

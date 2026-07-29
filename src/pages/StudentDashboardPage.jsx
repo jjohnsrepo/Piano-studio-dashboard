@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import AppLayout, { ErrorState, LoadingState } from '../components/layout/AppLayout'
 import Card from '../components/ui/Card'
+import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 import { lessonPlansApi } from '../api/client'
 import { formatDate } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
@@ -16,6 +17,11 @@ const sections = [
     title: 'Lesson History',
     description: 'View and record lessons',
     to: 'lessons',
+  },
+  {
+    title: 'Repertoire & Books',
+    description: 'Track pieces and method-book history',
+    to: 'materials',
   },
   {
     title: 'Payment Dashboard',
@@ -72,6 +78,7 @@ export default function StudentDashboardPage() {
 
   return (
     <AppLayout backTo="/" backLabel="Students" title={student.name}>
+      <ArchivedStudentBanner student={student} className="mb-6" />
       {!planLoading && (
         <Link to={`/students/${id}/plan`} className="block mb-6 no-underline text-inherit">
           <Card hoverable className="border-walnut/30 bg-walnut/5">
@@ -92,13 +99,17 @@ export default function StudentDashboardPage() {
               </p>
             )}
             {!plan?.taught && !plan?.homework && (
-              <p className="text-sm text-charcoal/60">Tap to view or edit the plan</p>
+              <p className="text-sm text-charcoal/60">
+                {student.is_archived ? 'Tap to view the preserved plan' : 'Tap to view or edit the plan'}
+              </p>
             )}
           </Card>
         </Link>
       )}
 
-      <p className="text-charcoal/60 mb-6">Select a section to manage this student&apos;s records.</p>
+      <p className="text-charcoal/60 mb-6">
+        Select a section to {student.is_archived ? 'view' : 'manage'} this student&apos;s records.
+      </p>
       <div className="grid gap-4 sm:grid-cols-1">
         {sections.map((section) => (
           <Link key={section.to} to={`/students/${id}/${section.to}`}>

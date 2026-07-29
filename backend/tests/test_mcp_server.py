@@ -78,6 +78,12 @@ class MCPServerIntegrationTests(unittest.TestCase):
                         "record_lesson_and_plan_next",
                         "list_lessons_this_week",
                         "list_unpaid_students_this_week",
+                        "list_student_materials",
+                        "add_student_material",
+                        "update_student_material",
+                        "archive_student",
+                        "restore_student",
+                        "get_student_status_history",
                     },
                 )
                 required_fields = {
@@ -96,6 +102,12 @@ class MCPServerIntegrationTests(unittest.TestCase):
                     },
                     "list_lessons_this_week": set(),
                     "list_unpaid_students_this_week": set(),
+                    "list_student_materials": {"student_id"},
+                    "add_student_material": {"student_id", "title", "item_type"},
+                    "update_student_material": {"student_id", "material_id"},
+                    "archive_student": {"student_id"},
+                    "restore_student": {"student_id"},
+                    "get_student_status_history": {"student_id"},
                 }
                 for tool in tools.tools:
                     self.assertEqual(
@@ -121,6 +133,36 @@ class MCPServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(search_payload["status"], "success")
                 self.assertEqual(search_payload["count"], 1)
                 student_id = search_payload["students"][0]["id"]
+
+                material = await session.call_tool(
+                    "add_student_material",
+                    {
+                        "student_id": student_id,
+                        "title": "Protocol Sonatina",
+                        "item_type": "piece",
+                        "started_date": "2026-07-01",
+                    },
+                )
+                self.assertFalse(material.isError)
+                material_payload = json.loads(material.content[0].text)
+                material_id = material_payload["material"]["id"]
+
+                material_update = await session.call_tool(
+                    "update_student_material",
+                    {
+                        "student_id": student_id,
+                        "material_id": material_id,
+                        "status": "completed",
+                        "ended_date": "2026-07-15",
+                    },
+                )
+                self.assertFalse(material_update.isError)
+                materials = await session.call_tool(
+                    "list_student_materials",
+                    {"student_id": student_id, "status_filter": "completed"},
+                )
+                materials_payload = json.loads(materials.content[0].text)
+                self.assertEqual(materials_payload["count"], 1)
 
                 profile = await session.call_tool(
                     "get_student", {"student_id": student_id}
@@ -174,6 +216,42 @@ class MCPServerIntegrationTests(unittest.TestCase):
                 )
                 self.assertFalse(recorded.isError)
                 self.assertIn('"status": "success"', recorded.content[0].text)
+
+                archived = await session.call_tool(
+                    "archive_student",
+                    {"student_id": student_id, "reason": "Summer pause"},
+                )
+                archived_payload = json.loads(archived.content[0].text)
+                self.assertEqual(archived_payload["status"], "success")
+                self.assertTrue(archived_payload["student"]["is_archived"])
+
+                active_search = await session.call_tool(
+                    "search_students", {"query": "Protocol Test"}
+                )
+                self.assertEqual(json.loads(active_search.content[0].text)["count"], 0)
+                archived_search = await session.call_tool(
+                    "search_students",
+                    {"query": "Protocol Test", "status_filter": "archived"},
+                )
+                self.assertEqual(json.loads(archived_search.content[0].text)["count"], 1)
+
+                blocked_write = await session.call_tool(
+                    "update_lesson_plan",
+                    {"student_id": student_id, "taught": "Should not change"},
+                )
+                self.assertEqual(
+                    json.loads(blocked_write.content[0].text)["status"], "conflict"
+                )
+                history = await session.call_tool(
+                    "get_student_status_history", {"student_id": student_id}
+                )
+                self.assertEqual(json.loads(history.content[0].text)["count"], 1)
+                restored = await session.call_tool(
+                    "restore_student", {"student_id": student_id}
+                )
+                self.assertEqual(
+                    json.loads(restored.content[0].text)["status"], "success"
+                )
 
 
 if __name__ == "__main__":

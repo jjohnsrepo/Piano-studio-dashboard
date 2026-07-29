@@ -17,6 +17,7 @@ from schemas import (
     PaymentWeekResponse,
     TravelFeeResponse,
 )
+from routers.student_access import ensure_student_active
 
 router = APIRouter(tags=["payments"])
 
@@ -197,7 +198,7 @@ def upsert_payment(
     week_meta = valid_week_for_month(year, month, week)
 
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         week_start = date.fromisoformat(week_meta["week_start"])
         existing = find_payment_row(conn, student_id, year, month, week_meta)
         lesson_dates = explicit_lesson_dates_for_week(conn, student_id, week_start)
@@ -275,7 +276,7 @@ def upsert_travel_fee(
         raise HTTPException(status_code=400, detail="Invalid month")
 
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         student = conn.execute(
             "SELECT out_of_teaching_range, travel_fee_amount FROM students WHERE id = ?",
             (student_id,),

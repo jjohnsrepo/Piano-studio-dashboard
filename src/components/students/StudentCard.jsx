@@ -1,9 +1,8 @@
 import { Link } from 'react-router-dom'
 import Card from '../ui/Card'
-import Button from '../ui/Button'
 import { formatDate, isThisWeek } from '../../lib/constants'
 
-export default function StudentCard({ student, onDelete }) {
+export default function StudentCard({ student }) {
   const lessonThisWeek =
     student.next_lesson_date && isThisWeek(student.next_lesson_date)
 
@@ -52,17 +51,6 @@ export default function StudentCard({ student, onDelete }) {
           )}
         </div>
       </Link>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-unpaid shrink-0"
-        onClick={(e) => {
-          e.preventDefault()
-          onDelete(student)
-        }}
-      >
-        Delete
-      </Button>
     </Card>
   )
 }

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 
 from database import get_connection
+from routers.student_access import ensure_student_active
 from schemas import LessonPlanResponse, LessonPlanUpdate
 
 router = APIRouter(tags=["lesson_plans"])
@@ -52,7 +53,7 @@ def upsert_lesson_plan(student_id: str, body: LessonPlanUpdate):
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         existing = conn.execute(
             "SELECT * FROM lesson_plans WHERE student_id = ?", (student_id,)
         ).fetchone()
@@ -103,7 +104,7 @@ def upsert_lesson_plan(student_id: str, body: LessonPlanUpdate):
 @router.delete("/api/students/{student_id}/lesson-plan", status_code=204)
 def delete_lesson_plan(student_id: str):
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         existing = conn.execute(
             "SELECT id FROM lesson_plans WHERE student_id = ?", (student_id,)
         ).fetchone()

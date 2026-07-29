@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { lessonPlansApi } from '../api/client'
 import AppLayout, { ErrorState, LoadingState } from '../components/layout/AppLayout'
 import Button from '../components/ui/Button'
@@ -7,10 +7,12 @@ import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 import { useStudent } from '../hooks/useStudents'
 
 export default function LessonPlanPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const { student, loading: studentLoading, error: studentError, reload: reloadStudent } = useStudent(id)
   const [scheduledDate, setScheduledDate] = useState('')
   const [taught, setTaught] = useState('')
@@ -20,8 +22,8 @@ export default function LessonPlanPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const [hasPlan, setHasPlan] = useState(false)
-  const [showClearConfirm, setShowClearConfirm] = useState(false)
-  const [clearing, setClearing] = useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -73,20 +75,16 @@ export default function LessonPlanPage() {
     }
   }
 
-  async function handleClear() {
-    setClearing(true)
+  async function handleDelete() {
+    setDeleting(true)
     try {
       await lessonPlansApi.delete(id)
-      setHasPlan(false)
-      setTaught('')
-      setHomework('')
-      setNotes('')
-      setScheduledDate('')
-      setShowClearConfirm(false)
+      setShowDeleteConfirm(false)
+      navigate(`/students/${id}`, { replace: true })
     } catch (err) {
       alert(err.message)
     } finally {
-      setClearing(false)
+      setDeleting(false)
     }
   }
 
@@ -108,6 +106,7 @@ export default function LessonPlanPage() {
 
   return (
     <AppLayout backTo={`/students/${id}`} backLabel="Dashboard" title="Plan Next Lesson">
+      <ArchivedStudentBanner student={student} className="mb-6" />
       <p className="text-charcoal/60 text-sm mb-6">
         Plan what to cover in {student.name}&apos;s upcoming lesson. When you record the lesson,
         these fields pre-fill automatically.
@@ -125,6 +124,7 @@ export default function LessonPlanPage() {
               type="date"
               value={scheduledDate}
               onChange={(e) => setScheduledDate(e.target.value)}
+              disabled={student.is_archived}
             />
             <Textarea
               id="plan-taught"
@@ -132,6 +132,7 @@ export default function LessonPlanPage() {
               value={taught}
               onChange={(e) => setTaught(e.target.value)}
               placeholder="Scales, new piece, technique focus…"
+              disabled={student.is_archived}
             />
             <Textarea
               id="plan-homework"
@@ -139,6 +140,7 @@ export default function LessonPlanPage() {
               value={homework}
               onChange={(e) => setHomework(e.target.value)}
               placeholder="Practice goals for the week…"
+              disabled={student.is_archived}
             />
             <Textarea
               id="plan-notes"
@@ -146,28 +148,31 @@ export default function LessonPlanPage() {
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Materials to bring, reminders, goals…"
+              disabled={student.is_archived}
             />
 
             <div className="flex flex-wrap gap-3 justify-end pt-2">
-              {hasPlan && (
+              {hasPlan && !student.is_archived && (
                 <Button
                   type="button"
-                  variant="secondary"
-                  onClick={() => setShowClearConfirm(true)}
+                  variant="danger"
+                  onClick={() => setShowDeleteConfirm(true)}
                   disabled={saving}
                 >
-                  Clear Plan
+                  Delete Plan
                 </Button>
               )}
-              <Button type="submit" disabled={saving}>
-                {saving ? 'Saving…' : hasPlan ? 'Update Plan' : 'Save Plan'}
-              </Button>
+              {!student.is_archived && (
+                <Button type="submit" disabled={saving}>
+                  {saving ? 'Saving…' : hasPlan ? 'Update Plan' : 'Save Plan'}
+                </Button>
+              )}
             </div>
           </form>
         </Card>
       )}
 
-      {hasPlan && !loading && (
+      {hasPlan && !loading && !student.is_archived && (
         <p className="text-sm text-charcoal/50 mt-4 text-center">
           <Link to={`/students/${id}/lessons`} className="text-walnut hover:underline">
             Go to Lesson History
@@ -176,15 +181,15 @@ export default function LessonPlanPage() {
         </p>
       )}
 
-      <ConfirmDialog
-        open={showClearConfirm}
-        onClose={() => setShowClearConfirm(false)}
-        onConfirm={handleClear}
-        title="Clear Lesson Plan"
-        message={`Remove the lesson plan for ${student.name}?`}
-        confirmLabel="Clear"
-        loading={clearing}
-      />
+      {!student.is_archived && <ConfirmDialog
+        open={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={handleDelete}
+        title="Delete Lesson Plan"
+        message={`Delete the lesson plan for ${student.name}? This cannot be undone.`}
+        confirmLabel="Delete Plan"
+        loading={deleting}
+      />}
     </AppLayout>
   )
 }

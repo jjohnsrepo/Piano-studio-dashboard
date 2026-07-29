@@ -10,6 +10,7 @@ import Card from '../components/ui/Card'
 import AppLayout, { EmptyState, ErrorState, LoadingState } from '../components/layout/AppLayout'
 import { formatDate, todayISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
+import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 
 function LessonForm({ onClose, onSaved, studentId, initial, planPrefill }) {
   const fromPlan = !initial?.id && planPrefill
@@ -167,14 +168,15 @@ export default function LessonHistoryPage() {
 
   return (
     <AppLayout backTo={`/students/${id}`} backLabel="Dashboard" title="Lesson History">
+      <ArchivedStudentBanner student={student} className="mb-6" />
       <div className="flex justify-between items-center mb-6">
         <p className="text-charcoal/60 text-sm">{student?.name}</p>
-        <div className="flex gap-2">
+        {student && !student.is_archived && <div className="flex gap-2">
           <Link to={`/students/${id}/plan`}>
             <Button variant="secondary">Plan Next Lesson</Button>
           </Link>
           <Button onClick={() => setShowForm(true)}>Add Lesson</Button>
-        </div>
+        </div>}
       </div>
 
       {plan && !loading && (
@@ -202,7 +204,7 @@ export default function LessonHistoryPage() {
       {!loading && !error && lessons.length === 0 && (
         <EmptyState
           message="No lessons recorded yet."
-          action={
+          action={student && !student.is_archived &&
             <div className="flex gap-2 justify-center">
               <Link to={`/students/${id}/plan`}>
                 <Button variant="secondary">Plan Next Lesson</Button>
@@ -223,7 +225,7 @@ export default function LessonHistoryPage() {
                   <th className="text-left p-3 font-medium">What Was Taught</th>
                   <th className="text-left p-3 font-medium">Homework</th>
                   <th className="text-left p-3 font-medium">Notes</th>
-                  <th className="text-right p-3 font-medium">Actions</th>
+                  {student && !student.is_archived && <th className="text-right p-3 font-medium">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -233,14 +235,14 @@ export default function LessonHistoryPage() {
                     <td className="p-3">{lesson.taught || '—'}</td>
                     <td className="p-3">{lesson.homework || '—'}</td>
                     <td className="p-3">{lesson.notes || '—'}</td>
-                    <td className="p-3 text-right whitespace-nowrap">
+                    {student && !student.is_archived && <td className="p-3 text-right whitespace-nowrap">
                       <Button variant="ghost" size="sm" onClick={() => setEditLesson(lesson)}>
                         Edit
                       </Button>
                       <Button variant="ghost" size="sm" className="text-unpaid" onClick={() => setDeleteTarget(lesson)}>
                         Delete
                       </Button>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
@@ -260,17 +262,17 @@ export default function LessonHistoryPage() {
                 {lesson.notes && (
                   <p className="text-sm mt-1"><span className="text-charcoal/50">Notes:</span> {lesson.notes}</p>
                 )}
-                <div className="flex gap-2 mt-3">
+                {student && !student.is_archived && <div className="flex gap-2 mt-3">
                   <Button variant="ghost" size="sm" onClick={() => setEditLesson(lesson)}>Edit</Button>
                   <Button variant="ghost" size="sm" className="text-unpaid" onClick={() => setDeleteTarget(lesson)}>Delete</Button>
-                </div>
+                </div>}
               </div>
             ))}
           </div>
         </>
       )}
 
-      {showForm && (
+      {showForm && student && !student.is_archived && (
         <LessonForm
           key="new-lesson"
           onClose={() => setShowForm(false)}
@@ -280,7 +282,7 @@ export default function LessonHistoryPage() {
         />
       )}
 
-      {editLesson && (
+      {editLesson && student && !student.is_archived && (
         <LessonForm
           key={editLesson.id}
           onClose={() => setEditLesson(null)}
@@ -290,14 +292,14 @@ export default function LessonHistoryPage() {
         />
       )}
 
-      <ConfirmDialog
+      {student && !student.is_archived && <ConfirmDialog
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         title="Delete Lesson"
         message={`Delete the lesson from ${formatDate(deleteTarget?.date)}?`}
         loading={deleting}
-      />
+      />}
     </AppLayout>
   )
 }

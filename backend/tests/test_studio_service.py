@@ -11,17 +11,23 @@ import database
 from routers import payments, students
 from schemas import PaymentUpdate, StudentCreate
 from studio_service import (
+    add_student_material,
+    archive_student,
     get_lesson_plan,
     get_lessons_for_date_range,
     get_payment_status,
     get_student,
+    get_student_status_history,
     list_lessons_this_week,
+    list_student_materials,
     list_unpaid_students_this_week,
     mark_payment,
     record_completed_lesson,
     record_lesson_and_plan_next,
+    restore_student,
     search_students,
     update_lesson_plan,
+    update_student_material,
     update_student,
 )
 
@@ -80,6 +86,60 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(lesson["homework"], "Sonatina pages 4-6")
         self.assertEqual(plan["scheduled_date"], "2026-07-27")
         self.assertEqual(plan["taught"], "Arpeggios")
+
+    def test_material_tools_preserve_distinct_history_and_validate_ownership(self):
+        student = self.add_student("Repertoire Student")
+        other = self.add_student("Other Student")
+        first = add_student_material(
+            student.id,
+            title="Minuet in G",
+            item_type="piece",
+            started_date="2026-01-01",
+        )
+        second = add_student_material(
+            student.id,
+            title="Minuet in G",
+            item_type="piece",
+            status="dropped",
+            ended_date="2025-12-01",
+        )
+        book = add_student_material(
+            student.id,
+            title="Piano Adventures",
+            item_type="method_book",
+            status="completed",
+        )
+
+        self.assertEqual(first["status"], "success")
+        self.assertEqual(second["status"], "success")
+        self.assertEqual(book["status"], "success")
+        pieces = list_student_materials(student.id, item_type="piece")
+        self.assertEqual(pieces["count"], 2)
+
+        completed = update_student_material(
+            student.id,
+            first["material"]["id"],
+            status="completed",
+            ended_date="2026-02-01",
+            clear_fields=["started_date"],
+        )
+        self.assertEqual(completed["status"], "success")
+        self.assertIsNone(completed["material"]["started_date"])
+        self.assertEqual(
+            list_student_materials(student.id, status_filter="completed")["count"],
+            2,
+        )
+
+        wrong_owner = update_student_material(
+            other.id,
+            first["material"]["id"],
+            notes="Should not update",
+        )
+        self.assertEqual(wrong_owner["status"], "not_found")
+        self.assertEqual(
+            add_student_material(student.id, "Invalid", "piece", ended_date="2026-01-01")["status"],
+            "validation_error",
+        )
 
     def test_retry_does_not_duplicate_a_matching_lesson(self):
         self.add_student("Sarah Jones")
@@ -459,6 +519,42 @@ class StudioServiceTests(unittest.TestCase):
         self.assertEqual(next_weeks, [])
         self.assertEqual(mcp_status["week_start"], "2026-12-28")
         self.assertEqual(mcp_status["payments"][0]["year"], 2026)
+
+    def test_archived_students_are_searchable_on_request_but_suspended_from_active_tools(self):
+        student = self.add_student("Archived Service Student")
+        update_lesson_plan(student.id, scheduled_date="2026-07-24", taught="Preserved plan")
+
+        archived = archive_student(student.id, "Studio break")
+        self.assertEqual(archived["status"], "success")
+        self.assertTrue(archived["student"]["is_archived"])
+        self.assertEqual(search_students("Archived Service")["count"], 0)
+        self.assertEqual(
+            search_students("Archived Service", status_filter="archived")["count"], 1
+        )
+        self.assertEqual(
+            get_lessons_for_date_range("2026-07-20", "2026-07-26")["count"], 0
+        )
+        self.assertEqual(get_payment_status("2026-07-24")["count"], 0)
+        self.assertEqual(update_student(student.id, age=12)["status"], "conflict")
+        self.assertEqual(update_lesson_plan(student.id, taught="Blocked")["status"], "conflict")
+        self.assertEqual(
+            record_completed_lesson(student.id, "2026-07-24", taught="Blocked")["status"],
+            "conflict",
+        )
+        self.assertEqual(
+            add_student_material(student.id, "Blocked", "piece")["status"],
+            "conflict",
+        )
+        history = get_student_status_history(student.id)
+        self.assertEqual(history["events"][0]["source"], "mcp")
+        self.assertEqual(history["events"][0]["reason"], "Studio break")
+
+        restored = restore_student(student.id)
+        self.assertEqual(restored["status"], "success")
+        self.assertEqual(
+            get_lessons_for_date_range("2026-07-20", "2026-07-26")["count"], 1
+        )
+        self.assertEqual(get_student_status_history(student.id)["count"], 2)
 
 
 if __name__ == "__main__":
