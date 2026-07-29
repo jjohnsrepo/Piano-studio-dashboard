@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException
 
 from database import get_connection
+from routers.student_access import ensure_related_student_active, ensure_student_active
 from schemas import NoteCreate, NoteResponse, NoteUpdate
 
 router = APIRouter(tags=["notes"])
@@ -38,7 +39,7 @@ def list_notes(student_id: str):
 def create_note(student_id: str, body: NoteCreate):
     note_id = str(uuid.uuid4())
     with get_connection() as conn:
-        ensure_student_exists(conn, student_id)
+        ensure_student_active(conn, student_id)
         conn.execute(
             "INSERT INTO student_notes (id, student_id, date, note) VALUES (?, ?, ?, ?)",
             (note_id, student_id, body.date.isoformat(), body.note),
@@ -56,6 +57,7 @@ def update_note(note_id: str, body: NoteUpdate):
         ).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Note not found")
+        ensure_related_student_active(conn, "student_notes", note_id, "Note")
 
         date_val = (
             body.date.isoformat() if body.date is not None else None
@@ -75,8 +77,6 @@ def update_note(note_id: str, body: NoteUpdate):
 @router.delete("/api/notes/{note_id}", status_code=204)
 def delete_note(note_id: str):
     with get_connection() as conn:
-        existing = conn.execute("SELECT id FROM student_notes WHERE id = ?", (note_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Note not found")
+        ensure_related_student_active(conn, "student_notes", note_id, "Note")
         conn.execute("DELETE FROM student_notes WHERE id = ?", (note_id,))
         conn.commit()

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from database import init_db
-from routers import lessons, lesson_plans, notes, payments, students
+from routers import lessons, lesson_plans, materials, notes, payments, students
 
 DIST_DIR = Path(__file__).parent.parent / "dist"
 
@@ -33,6 +33,7 @@ app.include_router(lessons.router)
 app.include_router(lesson_plans.router)
 app.include_router(payments.router)
 app.include_router(notes.router)
+app.include_router(materials.router)
 
 
 @app.get("/api/health")

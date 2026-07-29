@@ -29,14 +29,30 @@ async function request(path, options = {}) {
 }
 
 export const studentsApi = {
-  list: (search) => {
-    const params = search ? `?search=${encodeURIComponent(search)}` : ''
-    return request(`/api/students${params}`)
+  list: (search, status = 'active') => {
+    const params = new URLSearchParams({ status })
+    if (search) params.set('search', search)
+    return request(`/api/students?${params.toString()}`)
   },
   get: (id) => request(`/api/students/${id}`),
   create: (data) => request('/api/students', { method: 'POST', body: JSON.stringify(data) }),
   update: (id, data) => request(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  delete: (id) => request(`/api/students/${id}`, { method: 'DELETE' }),
+  archive: (id, reason = null) =>
+    request(`/api/students/${id}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason?.trim() || null }),
+    }),
+  restore: (id, reason = null) =>
+    request(`/api/students/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason?.trim() || null }),
+    }),
+  statusHistory: (id) => request(`/api/students/${id}/status-history`),
+  permanentDelete: (id, confirmationName) =>
+    request(`/api/students/${id}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmation_name: confirmationName }),
+    }),
 }
 
 export const lessonsApi = {
@@ -78,4 +94,16 @@ export const notesApi = {
     request(`/api/students/${studentId}/notes`, { method: 'POST', body: JSON.stringify(data) }),
   update: (id, data) => request(`/api/notes/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   delete: (id) => request(`/api/notes/${id}`, { method: 'DELETE' }),
+}
+
+export const materialsApi = {
+  list: (studentId) => request(`/api/students/${studentId}/materials`),
+  create: (studentId, data) =>
+    request(`/api/students/${studentId}/materials`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (id, data) =>
+    request(`/api/materials/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id) => request(`/api/materials/${id}`, { method: 'DELETE' }),
 }

@@ -8,8 +8,9 @@ import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
 import { billingYearForDate, mondayOfWeekISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
+import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 
-function StudentBillingInfo({ student, studentId, onSaved }) {
+function StudentBillingInfo({ student, studentId, onSaved, readOnly = false }) {
   const [editing, setEditing] = useState(false)
   const [rate, setRate] = useState('')
   const [lessonLength, setLessonLength] = useState('')
@@ -58,7 +59,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
     <Card className="mb-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-semibold text-charcoal">Lesson Details</h2>
-        {!editing && (
+        {!editing && !readOnly && (
           <Button variant="ghost" size="sm" onClick={startEditing}>
             Edit
           </Button>
@@ -183,7 +184,7 @@ function StudentBillingInfo({ student, studentId, onSaved }) {
   )
 }
 
-function TravelFeeRow({ travelFee, month, studentId, year, onUpdate, defaultAmount, asOfDate }) {
+function TravelFeeRow({ travelFee, month, studentId, year, onUpdate, defaultAmount, asOfDate, readOnly = false }) {
   async function togglePaid() {
     const newPaid = !travelFee.paid
     const amount = travelFee.amount ?? defaultAmount ?? null
@@ -215,6 +216,7 @@ function TravelFeeRow({ travelFee, month, studentId, year, onUpdate, defaultAmou
           type="checkbox"
           checked={travelFee.paid}
           onChange={togglePaid}
+          disabled={readOnly}
           className="w-5 h-5 accent-walnut cursor-pointer"
         />
         <span className={`text-sm font-medium ${travelFee.paid ? 'text-paid' : 'text-charcoal'}`}>
@@ -231,7 +233,7 @@ function TravelFeeRow({ travelFee, month, studentId, year, onUpdate, defaultAmou
   )
 }
 
-function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount, isCurrentWeek, asOfDate }) {
+function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount, isCurrentWeek, asOfDate, readOnly = false }) {
   const [expanded, setExpanded] = useState(false)
   const [paidDate, setPaidDate] = useState(week.paid_date || '')
   const [amount, setAmount] = useState(week.amount ?? defaultAmount ?? '')
@@ -239,7 +241,8 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
   const [saving, setSaving] = useState(false)
   const rowRef = useRef(null)
   const isLessonWeek = week.lesson_week !== false
-  const isEditable = isLessonWeek || week.id
+  const hasDetails = isLessonWeek || week.id
+  const isEditable = !readOnly && hasDetails
   const highlightWeek = isCurrentWeek && isLessonWeek
 
   useEffect(() => {
@@ -328,7 +331,7 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
             )}
           </span>
         </label>
-        {isEditable && (
+        {hasDetails && (
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
@@ -340,14 +343,15 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
         )}
       </div>
 
-      {isEditable && expanded && (
+      {hasDetails && expanded && (
         <div className="mt-3 pt-3 border-t border-charcoal/10 flex flex-col gap-3">
           <Input
             id={`paid-date-${month}-${week.week}`}
             label="Date Paid"
             type="date"
-            value={paidDate}
-            onChange={(e) => setPaidDate(e.target.value)}
+          value={paidDate}
+          onChange={(e) => setPaidDate(e.target.value)}
+          disabled={readOnly}
           />
           <Input
             id={`amount-${month}-${week.week}`}
@@ -356,25 +360,27 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
             min="0"
             step="0.01"
             placeholder="0.00"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          disabled={readOnly}
           />
           <Textarea
             id={`notes-${month}-${week.week}`}
             label="Payment Notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          disabled={readOnly}
           />
-          <Button size="sm" onClick={saveDetails} disabled={saving} className="self-end">
+          {!readOnly && <Button size="sm" onClick={saveDetails} disabled={saving} className="self-end">
             {saving ? 'Saving…' : 'Save Details'}
-          </Button>
+          </Button>}
         </div>
       )}
     </div>
   )
 }
 
-function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount, defaultTravelFeeAmount, isCurrentMonth, currentWeekStart, asOfDate }) {
+function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTravelFeeUpdate, defaultAmount, defaultTravelFeeAmount, isCurrentMonth, currentWeekStart, asOfDate, readOnly = false }) {
   const [expanded, setExpanded] = useState(isCurrentMonth)
   const hasTravelFee = monthData.travel_fee != null
   const travelDue = hasTravelFee && monthData.travel_fee.due
@@ -421,6 +427,7 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
               onUpdate={(updated) => onTravelFeeUpdate(monthData.month, updated)}
               defaultAmount={defaultTravelFeeAmount}
               asOfDate={asOfDate}
+              readOnly={readOnly}
             />
           )}
           {monthData.weeks.length === 0 ? (
@@ -439,6 +446,7 @@ function PaymentMonthSection({ monthData, studentId, year, onWeekUpdate, onTrave
                 defaultAmount={defaultAmount}
                 isCurrentWeek={week.week_start === currentWeekStart}
                 asOfDate={asOfDate}
+                readOnly={readOnly}
               />
             ))
           )}
@@ -527,6 +535,7 @@ export default function PaymentDashboardPage() {
 
   return (
     <AppLayout backTo={`/students/${id}`} backLabel="Dashboard" title="Payment Dashboard">
+      <ArchivedStudentBanner student={student} className="mb-6" />
       <StudentBillingInfo
         student={student}
         studentId={id}
@@ -534,6 +543,7 @@ export default function PaymentDashboardPage() {
           reloadStudent()
           load()
         }}
+        readOnly={student?.is_archived}
       />
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
@@ -589,6 +599,7 @@ export default function PaymentDashboardPage() {
               }
               currentWeekStart={currentWeekStart}
               asOfDate={asOfDate || new Date().toISOString().slice(0, 10)}
+              readOnly={student?.is_archived}
             />
           ))}
         </div>

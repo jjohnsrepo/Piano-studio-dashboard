@@ -1,6 +1,6 @@
 import uuid
-from datetime import date
-from typing import Optional
+from datetime import date, datetime, timezone
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -10,7 +10,15 @@ from database import (
     has_overdue_payments,
     studio_today,
 )
-from schemas import StudentCreate, StudentResponse, StudentUpdate
+from schemas import (
+    StudentCreate,
+    StudentLifecycleRequest,
+    StudentPermanentDeleteRequest,
+    StudentResponse,
+    StudentStatusEventResponse,
+    StudentUpdate,
+)
+from routers.student_access import ensure_student_active, get_student_or_404
 
 router = APIRouter(prefix="/api/students", tags=["students"])
 
@@ -57,19 +65,39 @@ def row_to_student(
         travel_fee_amount=row["travel_fee_amount"],
         lesson_interval=student_interval(row),
         has_overdue_payments=has_overdue_payments if has_overdue_payments is not None else False,
+        is_archived=row["archived_at"] is not None,
+        archived_at=row["archived_at"],
+    )
+
+
+def row_to_status_event(row) -> StudentStatusEventResponse:
+    return StudentStatusEventResponse(
+        id=row["id"],
+        student_id=row["student_id"],
+        event_type=row["event_type"],
+        occurred_at=row["occurred_at"],
+        source=row["source"],
+        reason=row["reason"],
     )
 
 
 @router.get("", response_model=list[StudentResponse])
-def list_students(search: Optional[str] = Query(None)):
+def list_students(
+    search: Optional[str] = Query(None),
+    status: Literal["active", "archived", "all"] = Query("active"),
+):
     with get_connection() as conn:
+        clauses = []
+        values = []
+        if status == "active":
+            clauses.append("archived_at IS NULL")
+        elif status == "archived":
+            clauses.append("archived_at IS NOT NULL")
         if search:
-            rows = conn.execute(
-                "SELECT * FROM students WHERE name LIKE ?",
-                (f"%{search}%",),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM students").fetchall()
+            clauses.append("name LIKE ?")
+            values.append(f"%{search}%")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = conn.execute(f"SELECT * FROM students{where}", values).fetchall()
         rows = sorted(rows, key=lambda r: student_sort_key(r["name"]))
         return [
             row_to_student(
@@ -136,9 +164,7 @@ def get_student(student_id: str):
 @router.put("/{student_id}", response_model=StudentResponse)
 def update_student(student_id: str, body: StudentUpdate):
     with get_connection() as conn:
-        existing = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Student not found")
+        existing = ensure_student_active(conn, student_id)
 
         name = body.name if "name" in body.model_fields_set else existing["name"]
         age = body.age if "age" in body.model_fields_set else existing["age"]
@@ -198,16 +224,104 @@ def update_student(student_id: str, body: StudentUpdate):
         )
 
 
-@router.delete("/{student_id}", status_code=204)
-def delete_student(student_id: str):
+def _change_archive_state(
+    student_id: str,
+    *,
+    archive: bool,
+    reason: Optional[str],
+    source: str,
+) -> StudentResponse:
     with get_connection() as conn:
-        existing = conn.execute("SELECT id FROM students WHERE id = ?", (student_id,)).fetchone()
-        if not existing:
-            raise HTTPException(status_code=404, detail="Student not found")
+        existing = get_student_or_404(conn, student_id)
+        is_archived = existing["archived_at"] is not None
+        if archive and is_archived:
+            raise HTTPException(status_code=409, detail="Student is already archived")
+        if not archive and not is_archived:
+            raise HTTPException(status_code=409, detail="Student is already active")
+
+        occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        conn.execute(
+            "UPDATE students SET archived_at = ? WHERE id = ?",
+            (occurred_at if archive else None, student_id),
+        )
+        conn.execute(
+            """INSERT INTO student_status_events (
+                   id, student_id, event_type, occurred_at, source, reason
+               ) VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                str(uuid.uuid4()),
+                student_id,
+                "archived" if archive else "restored",
+                occurred_at,
+                source,
+                reason,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+        return row_to_student(
+            row,
+            compute_next_lesson_date(conn, student_id),
+            compute_has_overdue_payments(conn, student_id),
+        )
+
+
+@router.post("/{student_id}/archive", response_model=StudentResponse)
+def archive_student(student_id: str, body: Optional[StudentLifecycleRequest] = None):
+    return _change_archive_state(
+        student_id,
+        archive=True,
+        reason=body.reason if body else None,
+        source="web",
+    )
+
+
+@router.post("/{student_id}/restore", response_model=StudentResponse)
+def restore_student(student_id: str, body: Optional[StudentLifecycleRequest] = None):
+    return _change_archive_state(
+        student_id,
+        archive=False,
+        reason=body.reason if body else None,
+        source="web",
+    )
+
+
+@router.get(
+    "/{student_id}/status-history",
+    response_model=list[StudentStatusEventResponse],
+)
+def get_student_status_history(student_id: str):
+    with get_connection() as conn:
+        get_student_or_404(conn, student_id)
+        rows = conn.execute(
+            """SELECT * FROM student_status_events
+               WHERE student_id = ?
+               ORDER BY occurred_at DESC, id DESC""",
+            (student_id,),
+        ).fetchall()
+    return [row_to_status_event(row) for row in rows]
+
+
+@router.delete("/{student_id}", status_code=204)
+def delete_student(student_id: str, body: StudentPermanentDeleteRequest):
+    with get_connection() as conn:
+        existing = get_student_or_404(conn, student_id)
+        if existing["archived_at"] is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Archive the student before permanently deleting them",
+            )
+        if body.confirmation_name != existing["name"]:
+            raise HTTPException(
+                status_code=422,
+                detail="Confirmation name must exactly match the student name",
+            )
+        conn.execute("DELETE FROM student_materials WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM student_notes WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM lesson_plans WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM travel_fees WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM payments WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM lessons WHERE student_id = ?", (student_id,))
+        conn.execute("DELETE FROM student_status_events WHERE student_id = ?", (student_id,))
         conn.execute("DELETE FROM students WHERE id = ?", (student_id,))
         conn.commit()

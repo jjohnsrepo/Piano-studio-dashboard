@@ -1,7 +1,7 @@
-from datetime import date as Date
+from datetime import date as Date, datetime as DateTime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class StudentCreate(BaseModel):
@@ -43,6 +43,32 @@ class StudentResponse(BaseModel):
     has_overdue_payments: bool = False
     travel_fee_amount: Optional[float] = None
     lesson_interval: Literal["weekly", "biweekly"] = "weekly"
+    is_archived: bool = False
+    archived_at: Optional[DateTime] = None
+
+
+class StudentLifecycleRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return value.strip() or None
+
+
+class StudentPermanentDeleteRequest(BaseModel):
+    confirmation_name: str
+
+
+class StudentStatusEventResponse(BaseModel):
+    id: str
+    student_id: str
+    event_type: Literal["archived", "restored"]
+    occurred_at: DateTime
+    source: Literal["web", "mcp"]
+    reason: Optional[str] = None
 
 
 class LessonCreate(BaseModel):
@@ -135,6 +161,89 @@ class NoteResponse(BaseModel):
     student_id: str
     date: Date
     note: str
+
+
+class StudentMaterialCreate(BaseModel):
+    title: str
+    item_type: Literal["piece", "method_book"]
+    composer_author: Optional[str] = None
+    started_date: Optional[Date] = None
+    status: Literal["in_progress", "completed", "dropped"] = "in_progress"
+    ended_date: Optional[Date] = None
+    notes: Optional[str] = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("title cannot be blank")
+        return value
+
+    @field_validator("composer_author", "notes")
+    @classmethod
+    def normalize_optional_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.status == "in_progress" and self.ended_date is not None:
+            raise ValueError("in-progress material cannot have an ended date")
+        if (
+            self.started_date is not None
+            and self.ended_date is not None
+            and self.ended_date < self.started_date
+        ):
+            raise ValueError("ended date cannot be earlier than started date")
+        return self
+
+
+class StudentMaterialUpdate(BaseModel):
+    title: Optional[str] = None
+    item_type: Optional[Literal["piece", "method_book"]] = None
+    composer_author: Optional[str] = None
+    started_date: Optional[Date] = None
+    status: Optional[Literal["in_progress", "completed", "dropped"]] = None
+    ended_date: Optional[Date] = None
+    notes: Optional[str] = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def validate_title(cls, value):
+        if value is None:
+            raise ValueError("title cannot be null")
+        value = value.strip()
+        if not value:
+            raise ValueError("title cannot be blank")
+        return value
+
+    @field_validator("item_type", "status", mode="before")
+    @classmethod
+    def reject_null_required_fields(cls, value, info):
+        if value is None:
+            raise ValueError(f"{info.field_name} cannot be null")
+        return value
+
+    @field_validator("composer_author", "notes")
+    @classmethod
+    def normalize_optional_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return value.strip() or None
+
+
+class StudentMaterialResponse(BaseModel):
+    id: str
+    student_id: str
+    title: str
+    item_type: Literal["piece", "method_book"]
+    composer_author: Optional[str] = None
+    started_date: Optional[Date] = None
+    status: Literal["in_progress", "completed", "dropped"]
+    ended_date: Optional[Date] = None
+    notes: Optional[str] = None
 
 
 class LessonPlanUpdate(BaseModel):

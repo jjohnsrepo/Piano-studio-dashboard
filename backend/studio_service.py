@@ -26,6 +26,9 @@ STUDENT_CLEARABLE_FIELDS = {
     "travel_fee_amount",
 }
 LESSON_PLAN_CLEARABLE_FIELDS = {"scheduled_date", "taught", "homework", "notes"}
+MATERIAL_CLEARABLE_FIELDS = {"composer_author", "started_date", "ended_date", "notes"}
+MATERIAL_TYPES = {"piece", "method_book"}
+MATERIAL_STATUSES = {"in_progress", "completed", "dropped"}
 
 
 def _normalized_name(value: str) -> str:
@@ -48,6 +51,10 @@ def _parse_date(value: Optional[str], field_name: str, default: Optional[date] =
         return date.fromisoformat(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field_name} must use YYYY-MM-DD format") from exc
+
+
+def _parse_optional_date(value: Optional[str], field_name: str) -> Optional[date]:
+    return _parse_date(value, field_name) if value is not None else None
 
 
 def _student_sort_key(name: str) -> tuple[str, str]:
@@ -97,6 +104,8 @@ def _student_profile(conn, row) -> dict[str, Any]:
         "has_overdue_payments": _compute_has_overdue_payments(conn, row),
         "travel_fee_amount": row["travel_fee_amount"],
         "lesson_interval": _student_interval(row),
+        "is_archived": row["archived_at"] is not None,
+        "archived_at": row["archived_at"],
     }
 
 
@@ -114,6 +123,8 @@ def _student_search_result(conn, row) -> dict[str, Any]:
         "rate": row["rate"],
         "lesson_length": row["lesson_length"],
         "lesson_interval": _student_interval(row),
+        "is_archived": row["archived_at"] is not None,
+        "archived_at": row["archived_at"],
     }
 
 
@@ -127,7 +138,9 @@ def _resolve_student(conn, requested_name: str) -> dict[str, Any]:
             "candidates": [],
         }
 
-    rows = conn.execute("SELECT * FROM students ORDER BY name").fetchall()
+    rows = conn.execute(
+        "SELECT * FROM students WHERE archived_at IS NULL ORDER BY name"
+    ).fetchall()
     exact = [row for row in rows if _normalized_name(row["name"]) == normalized]
     if len(exact) == 1:
         return {"status": "found", "student": exact[0], "matched_by": "full_name"}
@@ -168,15 +181,30 @@ def _resolve_student(conn, requested_name: str) -> dict[str, Any]:
     }
 
 
-def search_students(query: Optional[str] = None, limit: int = 25) -> dict[str, Any]:
+def search_students(
+    query: Optional[str] = None,
+    limit: int = 25,
+    status_filter: str = "active",
+) -> dict[str, Any]:
     if not 1 <= limit <= 100:
         return {
             "status": "validation_error",
             "message": "limit must be between 1 and 100",
         }
+    if status_filter not in {"active", "archived", "all"}:
+        return {
+            "status": "validation_error",
+            "message": 'status_filter must be "active", "archived", or "all"',
+        }
     normalized = _normalized_name(query or "")
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM students").fetchall()
+        clauses = []
+        if status_filter == "active":
+            clauses.append("archived_at IS NULL")
+        elif status_filter == "archived":
+            clauses.append("archived_at IS NOT NULL")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = conn.execute(f"SELECT * FROM students{where}").fetchall()
         if normalized:
             rows = [
                 row
@@ -189,6 +217,7 @@ def search_students(query: Optional[str] = None, limit: int = 25) -> dict[str, A
     return {
         "status": "success",
         "query": query,
+        "status_filter": status_filter,
         "count": len(results),
         "students": results,
     }
@@ -204,6 +233,117 @@ def get_student(student_id: str) -> dict[str, Any]:
             }
         profile = _student_profile(conn, row)
     return {"status": "success", "student": profile}
+
+
+def _archived_conflict(row) -> Optional[dict[str, Any]]:
+    if row["archived_at"] is None:
+        return None
+    return {
+        "status": "conflict",
+        "message": "Student is archived; restore the student before making changes.",
+    }
+
+
+def _status_event_to_dict(row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "student_id": row["student_id"],
+        "event_type": row["event_type"],
+        "occurred_at": row["occurred_at"],
+        "source": row["source"],
+        "reason": row["reason"],
+    }
+
+
+def get_student_status_history(student_id: str) -> dict[str, Any]:
+    with get_connection() as conn:
+        student = _get_student_row(conn, student_id)
+        if student is None:
+            return {
+                "status": "not_found",
+                "message": f'Student "{student_id}" was not found.',
+            }
+        rows = conn.execute(
+            """SELECT * FROM student_status_events
+               WHERE student_id = ?
+               ORDER BY occurred_at DESC, id DESC""",
+            (student_id,),
+        ).fetchall()
+    events = [_status_event_to_dict(row) for row in rows]
+    return {
+        "status": "success",
+        "student_id": student_id,
+        "count": len(events),
+        "events": events,
+    }
+
+
+def _change_student_archive_state(
+    student_id: str,
+    *,
+    archive: bool,
+    reason: Optional[str],
+) -> dict[str, Any]:
+    cleaned_reason = _clean_text(reason)
+    if cleaned_reason and len(cleaned_reason) > 500:
+        return {
+            "status": "validation_error",
+            "message": "reason cannot exceed 500 characters.",
+        }
+    with get_connection() as conn:
+        student = _get_student_row(conn, student_id)
+        if student is None:
+            return {
+                "status": "not_found",
+                "message": f'Student "{student_id}" was not found.',
+            }
+        is_archived = student["archived_at"] is not None
+        if archive and is_archived:
+            return {"status": "conflict", "message": "Student is already archived."}
+        if not archive and not is_archived:
+            return {"status": "conflict", "message": "Student is already active."}
+
+        occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        event_type = "archived" if archive else "restored"
+        conn.execute(
+            "UPDATE students SET archived_at = ? WHERE id = ?",
+            (occurred_at if archive else None, student_id),
+        )
+        event_id = str(uuid.uuid4())
+        conn.execute(
+            """INSERT INTO student_status_events (
+                   id, student_id, event_type, occurred_at, source, reason
+               ) VALUES (?, ?, ?, ?, 'mcp', ?)""",
+            (event_id, student_id, event_type, occurred_at, cleaned_reason),
+        )
+        conn.commit()
+        updated = _get_student_row(conn, student_id)
+        event = conn.execute(
+            "SELECT * FROM student_status_events WHERE id = ?", (event_id,)
+        ).fetchone()
+        profile = _student_profile(conn, updated)
+    return {
+        "status": "success",
+        "message": f"Student {event_type}.",
+        "student": profile,
+        "event": _status_event_to_dict(event),
+    }
+
+
+def archive_student(student_id: str, reason: Optional[str] = None) -> dict[str, Any]:
+    return _change_student_archive_state(
+        student_id,
+        archive=True,
+        reason=reason,
+    )
+
+
+def restore_student(student_id: str, reason: Optional[str] = None) -> dict[str, Any]:
+    return _change_student_archive_state(
+        student_id,
+        archive=False,
+        reason=reason,
+    )
 
 
 def update_student(
@@ -266,11 +406,15 @@ def update_student(
         }
 
     with get_connection() as conn:
-        if _get_student_row(conn, student_id) is None:
+        student = _get_student_row(conn, student_id)
+        if student is None:
             return {
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
 
         assignments = []
         values = []
@@ -323,13 +467,277 @@ def _plan_to_dict(row) -> dict[str, Any]:
     }
 
 
+def _material_to_dict(row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "student_id": row["student_id"],
+        "title": row["title"],
+        "item_type": row["item_type"],
+        "composer_author": row["composer_author"],
+        "started_date": row["started_date"],
+        "status": row["status"],
+        "ended_date": row["ended_date"],
+        "notes": row["notes"],
+    }
+
+
+def _validate_material_state(
+    *, status: str, started_date: Optional[str], ended_date: Optional[str]
+) -> Optional[str]:
+    if status == "in_progress" and ended_date is not None:
+        return "In-progress material cannot have an ended date."
+    if started_date is not None and ended_date is not None:
+        if date.fromisoformat(ended_date) < date.fromisoformat(started_date):
+            return "ended_date cannot be earlier than started_date."
+    return None
+
+
+def list_student_materials(
+    student_id: str,
+    status_filter: str = "all",
+    item_type: Optional[str] = None,
+) -> dict[str, Any]:
+    if status_filter not in {"all", *MATERIAL_STATUSES}:
+        return {
+            "status": "validation_error",
+            "message": 'status_filter must be "all", "in_progress", "completed", or "dropped".',
+        }
+    if item_type is not None and item_type not in MATERIAL_TYPES:
+        return {
+            "status": "validation_error",
+            "message": 'item_type must be "piece" or "method_book".',
+        }
+
+    with get_connection() as conn:
+        if _get_student_row(conn, student_id) is None:
+            return {
+                "status": "not_found",
+                "message": f'Student "{student_id}" was not found.',
+            }
+        clauses = ["student_id = ?"]
+        values: list[Any] = [student_id]
+        if status_filter != "all":
+            clauses.append("status = ?")
+            values.append(status_filter)
+        if item_type is not None:
+            clauses.append("item_type = ?")
+            values.append(item_type)
+        rows = conn.execute(
+            f"""SELECT * FROM student_materials
+                WHERE {' AND '.join(clauses)}
+                ORDER BY
+                    CASE status WHEN 'in_progress' THEN 0 ELSE 1 END,
+                    CASE WHEN status = 'in_progress' THEN started_date END DESC,
+                    CASE WHEN status != 'in_progress' THEN ended_date END DESC,
+                    started_date DESC,
+                    title COLLATE NOCASE""",
+            values,
+        ).fetchall()
+    materials = [_material_to_dict(row) for row in rows]
+    return {
+        "status": "success",
+        "student_id": student_id,
+        "count": len(materials),
+        "materials": materials,
+    }
+
+
+def add_student_material(
+    student_id: str,
+    title: str,
+    item_type: str,
+    composer_author: Optional[str] = None,
+    started_date: Optional[str] = None,
+    status: str = "in_progress",
+    ended_date: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> dict[str, Any]:
+    cleaned_title = _clean_text(title)
+    if not cleaned_title:
+        return {"status": "validation_error", "message": "title cannot be blank."}
+    if item_type not in MATERIAL_TYPES:
+        return {
+            "status": "validation_error",
+            "message": 'item_type must be "piece" or "method_book".',
+        }
+    if status not in MATERIAL_STATUSES:
+        return {
+            "status": "validation_error",
+            "message": 'status must be "in_progress", "completed", or "dropped".',
+        }
+    try:
+        parsed_start = _parse_optional_date(started_date, "started_date")
+        parsed_end = _parse_optional_date(ended_date, "ended_date")
+    except ValueError as exc:
+        return {"status": "validation_error", "message": str(exc)}
+    normalized_start = parsed_start.isoformat() if parsed_start else None
+    normalized_end = parsed_end.isoformat() if parsed_end else None
+    date_error = _validate_material_state(
+        status=status,
+        started_date=normalized_start,
+        ended_date=normalized_end,
+    )
+    if date_error:
+        return {"status": "validation_error", "message": date_error}
+
+    material_id = str(uuid.uuid4())
+    with get_connection() as conn:
+        student = _get_student_row(conn, student_id)
+        if student is None:
+            return {
+                "status": "not_found",
+                "message": f'Student "{student_id}" was not found.',
+            }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
+        conn.execute(
+            """INSERT INTO student_materials (
+                   id, student_id, title, item_type, composer_author,
+                   started_date, status, ended_date, notes
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                material_id,
+                student_id,
+                cleaned_title,
+                item_type,
+                _clean_text(composer_author),
+                normalized_start,
+                status,
+                normalized_end,
+                _clean_text(notes),
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM student_materials WHERE id = ?", (material_id,)
+        ).fetchone()
+    return {
+        "status": "success",
+        "message": "Student material added.",
+        "material": _material_to_dict(row),
+    }
+
+
+def update_student_material(
+    student_id: str,
+    material_id: str,
+    title: Optional[str] = None,
+    item_type: Optional[str] = None,
+    composer_author: Optional[str] = None,
+    started_date: Optional[str] = None,
+    status: Optional[str] = None,
+    ended_date: Optional[str] = None,
+    notes: Optional[str] = None,
+    clear_fields: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    clear_set = set(clear_fields or [])
+    invalid_clear = clear_set - MATERIAL_CLEARABLE_FIELDS
+    if invalid_clear:
+        return {
+            "status": "validation_error",
+            "message": f"Fields cannot be cleared: {', '.join(sorted(invalid_clear))}",
+        }
+    supplied = {
+        key: value
+        for key, value in {
+            "title": title,
+            "item_type": item_type,
+            "composer_author": composer_author,
+            "started_date": started_date,
+            "status": status,
+            "ended_date": ended_date,
+            "notes": notes,
+        }.items()
+        if value is not None
+    }
+    overlap = clear_set & supplied.keys()
+    if overlap:
+        return {
+            "status": "validation_error",
+            "message": f"Fields cannot be updated and cleared together: {', '.join(sorted(overlap))}",
+        }
+    changes = {**supplied, **{field: None for field in clear_set}}
+    if not changes:
+        return {"status": "validation_error", "message": "No material changes were provided."}
+
+    if "title" in changes:
+        changes["title"] = _clean_text(changes["title"])
+        if not changes["title"]:
+            return {"status": "validation_error", "message": "title cannot be blank."}
+    if "item_type" in changes and changes["item_type"] not in MATERIAL_TYPES:
+        return {
+            "status": "validation_error",
+            "message": 'item_type must be "piece" or "method_book".',
+        }
+    if "status" in changes and changes["status"] not in MATERIAL_STATUSES:
+        return {
+            "status": "validation_error",
+            "message": 'status must be "in_progress", "completed", or "dropped".',
+        }
+    for field in ("composer_author", "notes"):
+        if field in changes and changes[field] is not None:
+            changes[field] = _clean_text(changes[field])
+    for field in ("started_date", "ended_date"):
+        if field in changes and changes[field] is not None:
+            try:
+                changes[field] = _parse_date(changes[field], field).isoformat()
+            except ValueError as exc:
+                return {"status": "validation_error", "message": str(exc)}
+
+    with get_connection() as conn:
+        student = _get_student_row(conn, student_id)
+        if student is None:
+            return {
+                "status": "not_found",
+                "message": f'Student "{student_id}" was not found.',
+            }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
+        existing = conn.execute(
+            "SELECT * FROM student_materials WHERE id = ? AND student_id = ?",
+            (material_id, student_id),
+        ).fetchone()
+        if existing is None:
+            return {
+                "status": "not_found",
+                "message": f'Material "{material_id}" was not found for that student.',
+            }
+        merged = {
+            "status": changes.get("status", existing["status"]),
+            "started_date": changes.get("started_date", existing["started_date"]),
+            "ended_date": changes.get("ended_date", existing["ended_date"]),
+        }
+        date_error = _validate_material_state(**merged)
+        if date_error:
+            return {"status": "validation_error", "message": date_error}
+
+        assignments = [f"{field} = ?" for field in changes]
+        values = [*changes.values(), material_id]
+        conn.execute(
+            f"UPDATE student_materials SET {', '.join(assignments)} WHERE id = ?",
+            values,
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM student_materials WHERE id = ?", (material_id,)
+        ).fetchone()
+    return {
+        "status": "success",
+        "message": "Student material updated.",
+        "material": _material_to_dict(row),
+    }
+
+
 def _scheduled_lessons_for_range(
     conn, start: date, end: date, student_id: Optional[str] = None
 ) -> list[dict[str, Any]]:
     sql = """SELECT students.*, lesson_plans.scheduled_date
              FROM lesson_plans
              JOIN students ON students.id = lesson_plans.student_id
-             WHERE lesson_plans.scheduled_date BETWEEN ? AND ?"""
+             WHERE lesson_plans.scheduled_date BETWEEN ? AND ?
+               AND students.archived_at IS NULL"""
     values: list[Any] = [start.isoformat(), end.isoformat()]
     if student_id:
         sql += " AND students.id = ?"
@@ -515,6 +923,9 @@ def record_completed_lesson(
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
         result = _record_completed_lesson_with_conn(
             conn,
             student,
@@ -651,6 +1062,9 @@ def update_lesson_plan(
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
         existing = conn.execute(
             "SELECT id FROM lesson_plans WHERE student_id = ?", (student_id,)
         ).fetchone()
@@ -755,7 +1169,9 @@ def get_payment_status(
         if student_id:
             students = [_get_student_row(conn, student_id)]
         else:
-            students = conn.execute("SELECT * FROM students").fetchall()
+            students = conn.execute(
+                "SELECT * FROM students WHERE archived_at IS NULL"
+            ).fetchall()
         entries = []
         for student in students:
             payment = _payment_for_week(
@@ -829,6 +1245,9 @@ def mark_payment(
                 "status": "not_found",
                 "message": f'Student "{student_id}" was not found.',
             }
+        archived = _archived_conflict(student)
+        if archived:
+            return archived
         lesson_dates = explicit_lesson_dates_for_week(conn, student_id, week_start)
         existing = _payment_for_week(conn, student_id, year, month, week_meta)
         if not lesson_dates and existing is None:

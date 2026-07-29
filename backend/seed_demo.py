@@ -2,7 +2,7 @@
 
 import argparse
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from database import (
     MONTHS,
@@ -71,6 +71,37 @@ def add_plan(conn, student_id, scheduled_date, taught):
     )
 
 
+def add_material(
+    conn,
+    student_id,
+    title,
+    item_type,
+    status,
+    *,
+    composer_author=None,
+    started_date=None,
+    ended_date=None,
+    notes=None,
+):
+    conn.execute(
+        """INSERT INTO student_materials (
+               id, student_id, title, item_type, composer_author,
+               started_date, status, ended_date, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            str(uuid.uuid4()),
+            student_id,
+            title,
+            item_type,
+            composer_author,
+            started_date.isoformat() if started_date else None,
+            status,
+            ended_date.isoformat() if ended_date else None,
+            notes,
+        ),
+    )
+
+
 def week_def_for(week_start):
     for week_def in weeks_for_month(week_start.year, MONTHS[week_start.month - 1]):
         if week_def["week_start"] == week_start.isoformat():
@@ -84,7 +115,16 @@ def seed_demo_data():
     this_monday = monday(today)
 
     with get_connection() as conn:
-        for table in ("student_notes", "lesson_plans", "travel_fees", "payments", "lessons", "students"):
+        for table in (
+            "student_status_events",
+            "student_materials",
+            "student_notes",
+            "lesson_plans",
+            "travel_fees",
+            "payments",
+            "lessons",
+            "students",
+        ):
             conn.execute(f"DELETE FROM {table}")
 
         avery = add_student(
@@ -101,6 +141,9 @@ def seed_demo_data():
         future = add_student(
             conn, "Sofia Brooks", this_monday + timedelta(weeks=6) + timedelta(days=1), rate=50
         )
+        archived = add_student(
+            conn, "Eli Thompson", this_monday - timedelta(weeks=30) + timedelta(days=2), rate=60
+        )
 
         add_plan(conn, avery, this_monday + timedelta(days=1), "Scales and repertoire")
         add_plan(
@@ -114,6 +157,64 @@ def seed_demo_data():
             nora,
             this_monday + timedelta(weeks=1, days=3),
             "Recital preparation",
+        )
+        add_plan(
+            conn,
+            archived,
+            this_monday + timedelta(days=2),
+            "Preserved plan from before the archive",
+        )
+
+        add_material(
+            conn,
+            avery,
+            "Minuet in G",
+            "piece",
+            "in_progress",
+            composer_author="Christian Petzold",
+            started_date=today - timedelta(days=21),
+            notes="Focus on even articulation.",
+        )
+        add_material(
+            conn,
+            avery,
+            "Piano Adventures Level 2A",
+            "method_book",
+            "completed",
+            composer_author="Faber & Faber",
+            started_date=today - timedelta(days=140),
+            ended_date=today - timedelta(days=35),
+        )
+        add_material(
+            conn,
+            mateo,
+            "Sonatina in C",
+            "piece",
+            "dropped",
+            composer_author="Muzio Clementi",
+            started_date=today - timedelta(days=90),
+            ended_date=today - timedelta(days=60),
+            notes="Paused before completion to change recital repertoire.",
+        )
+        add_material(
+            conn,
+            archived,
+            "Notebook for Anna Magdalena Bach",
+            "method_book",
+            "in_progress",
+            started_date=today - timedelta(days=45),
+        )
+
+        archived_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        conn.execute(
+            "UPDATE students SET archived_at = ? WHERE id = ?",
+            (archived_at, archived),
+        )
+        conn.execute(
+            """INSERT INTO student_status_events (
+                   id, student_id, event_type, occurred_at, source, reason
+               ) VALUES (?, ?, 'archived', ?, 'web', ?)""",
+            (str(uuid.uuid4()), archived, archived_at, "Synthetic demo archive"),
         )
 
         for student_id, amount, lesson_day in (
@@ -154,7 +255,7 @@ def seed_demo_data():
         )
         conn.commit()
 
-    print("Seeded synthetic demo data for Avery Chen, Mateo Ortiz, Nora Patel, and Sofia Brooks.")
+    print("Seeded synthetic demo data, including archived student Eli Thompson.")
 
 
 if __name__ == "__main__":
