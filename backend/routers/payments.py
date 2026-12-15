@@ -22,13 +22,17 @@ from routers.student_access import ensure_student_active
 router = APIRouter(tags=["payments"])
 
 
-def row_to_week(row, week_meta: dict, lesson_week: bool = True, due: bool = False) -> PaymentWeekResponse:
+def row_to_week(
+    row, week_meta: dict, lesson_week: bool = True, due: bool = False,
+    lesson_dates: list[date] | None = None,
+) -> PaymentWeekResponse:
     if row is None:
         return PaymentWeekResponse(
             id=None,
             week=week_meta["week"],
             week_start=week_meta["week_start"],
             label=week_meta["label"],
+            lesson_dates=lesson_dates or [],
             paid=False,
             paid_date=None,
             amount=None,
@@ -42,6 +46,7 @@ def row_to_week(row, week_meta: dict, lesson_week: bool = True, due: bool = Fals
         week=row["week"],
         week_start=week_meta["week_start"],
         label=week_meta["label"],
+        lesson_dates=lesson_dates or [],
         paid=bool(row["paid"]),
         paid_date=row["paid_date"],
         amount=row["amount"],
@@ -158,7 +163,7 @@ def list_payments(student_id: str, year: int = Query(...)):
                     due = bool(row["paid"]) or date.fromisoformat(
                         week_def["week_end"]
                     ) < as_of_date
-                weeks.append(row_to_week(row, week_def, lesson_week, due))
+                weeks.append(row_to_week(row, week_def, lesson_week, due, lesson_dates))
 
             due_weeks = [week for week in weeks if week.due]
             travel_fee = (
@@ -259,7 +264,7 @@ def upsert_payment(
         else bool(row["paid"])
         or date.fromisoformat(week_meta["week_end"]) < studio_today()
     )
-    return row_to_week(row, week_meta, lesson_week=True, due=due)
+    return row_to_week(row, week_meta, lesson_week=True, due=due, lesson_dates=lesson_dates)
 
 
 @router.put(

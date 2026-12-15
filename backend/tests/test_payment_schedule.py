@@ -80,6 +80,29 @@ class PaymentScheduleTests(unittest.TestCase):
         self.assertTrue(all(not (week.due and week.upcoming) for week in weeks))
         self.assertEqual(len(weeks), 2)
 
+    def test_payment_dashboard_exposes_actual_lesson_dates_and_preserves_week_keys(self):
+        student = students.create_student(StudentCreate(name="Saturday Lesson", rate=22))
+        for day in (date(2026, 12, 1), date(2026, 12, 12)):
+            lessons.create_lesson(student.id, LessonCreate(date=day, taught="Performance"))
+
+        with TestClient(app) as client:
+            response = client.get(f"/api/students/{student.id}/payments?year=2026")
+            self.assertEqual(response.status_code, 200)
+            months = {month["month"]: month for month in response.json()["months"]}
+            november_week = months["November"]["weeks"][0]
+            december_week = months["December"]["weeks"][0]
+            self.assertEqual(november_week["lesson_dates"], ["2026-12-01"])
+            self.assertEqual(november_week["week_start"], "2026-11-30")
+            self.assertEqual(december_week["lesson_dates"], ["2026-12-12"])
+            self.assertEqual(december_week["week_start"], "2026-12-07")
+            updated = client.put(
+                f"/api/students/{student.id}/payments/2026/December/1",
+                json={"paid": False, "amount": 22},
+            )
+            self.assertEqual(updated.status_code, 200)
+            self.assertEqual(updated.json()["lesson_dates"], ["2026-12-12"])
+            self.assertFalse(updated.json()["paid"])
+
     def test_matching_completed_lesson_copies_and_consumes_plan(self):
         lesson_date = date(2026, 7, 20)
         student = students.create_student(StudentCreate(name="Plan Consumer"))

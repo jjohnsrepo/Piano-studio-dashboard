@@ -6,7 +6,7 @@ import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
-import { billingYearForDate, mondayOfWeekISO } from '../lib/constants'
+import { billingYearForDate, formatDate, mondayOfWeekISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
 import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 
@@ -320,6 +320,12 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
             }`}
           >
             {week.label}
+            {week.lesson_dates?.length > 0 && (
+              <span className="basis-full text-xs font-normal text-charcoal/70">
+                {week.lesson_dates.length === 1 ? 'Lesson: ' : 'Lessons: '}
+                {week.lesson_dates.map(formatDate).join(', ')}
+              </span>
+            )}
             {!isLessonWeek && (
               <span className="text-xs font-medium text-charcoal/50">{week.id ? 'Recorded payment' : 'No lesson this week'}</span>
             )}
