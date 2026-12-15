@@ -113,6 +113,8 @@ class PaymentWeekResponse(BaseModel):
     id: Optional[str] = None
     week: int
     week_start: Date
+    billing_year: int
+    billing_month: str
     label: str
     lesson_dates: list[Date] = Field(default_factory=list)
     paid: bool

@@ -505,7 +505,7 @@ class StudioServiceTests(unittest.TestCase):
             True,
         )
 
-    def test_new_year_week_belongs_to_the_year_containing_its_monday(self):
+    def test_new_year_display_uses_lesson_year_but_mcp_keeps_monday_billing_key(self):
         student = self.add_student("New Year Boundary")
         update_lesson_plan(student.id, scheduled_date="2027-01-01")
 
@@ -515,8 +515,10 @@ class StudioServiceTests(unittest.TestCase):
         next_weeks = [week for month in next_year.months for week in month.weeks]
         mcp_status = get_payment_status("2027-01-01", student.id)
 
-        self.assertEqual([week.week_start.isoformat() for week in prior_weeks], ["2026-12-28"])
-        self.assertEqual(next_weeks, [])
+        self.assertEqual(prior_weeks, [])
+        self.assertEqual([week.week_start.isoformat() for week in next_weeks], ["2026-12-28"])
+        self.assertEqual(next_weeks[0].billing_year, 2026)
+        self.assertEqual(next_weeks[0].billing_month, "December")
         self.assertEqual(mcp_status["week_start"], "2026-12-28")
         self.assertEqual(mcp_status["payments"][0]["year"], 2026)
 

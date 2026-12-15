@@ -89,10 +89,12 @@ class PaymentScheduleTests(unittest.TestCase):
             response = client.get(f"/api/students/{student.id}/payments?year=2026")
             self.assertEqual(response.status_code, 200)
             months = {month["month"]: month for month in response.json()["months"]}
-            november_week = months["November"]["weeks"][0]
-            december_week = months["December"]["weeks"][0]
-            self.assertEqual(november_week["lesson_dates"], ["2026-12-01"])
-            self.assertEqual(november_week["week_start"], "2026-11-30")
+            self.assertEqual(months["November"]["weeks"], [])
+            boundary_week, december_week = months["December"]["weeks"]
+            self.assertEqual(boundary_week["lesson_dates"], ["2026-12-01"])
+            self.assertEqual(boundary_week["week_start"], "2026-11-30")
+            self.assertEqual(boundary_week["billing_month"], "November")
+            self.assertEqual(boundary_week["billing_year"], 2026)
             self.assertEqual(december_week["lesson_dates"], ["2026-12-12"])
             self.assertEqual(december_week["week_start"], "2026-12-07")
             updated = client.put(
@@ -102,6 +104,44 @@ class PaymentScheduleTests(unittest.TestCase):
             self.assertEqual(updated.status_code, 200)
             self.assertEqual(updated.json()["lesson_dates"], ["2026-12-12"])
             self.assertFalse(updated.json()["paid"])
+
+    def test_january_lesson_keeps_december_payment_key_and_paid_record(self):
+        student = students.create_student(StudentCreate(name="Year boundary", rate=22))
+        lessons.create_lesson(student.id, LessonCreate(date=date(2027, 1, 2), taught="Scales"))
+        original = payments.upsert_payment(
+            student.id, 2026, "December", 4,
+            PaymentUpdate(paid=True, amount=22, paid_date=date(2027, 1, 3), notes="Already paid"),
+        )
+        january = payments.list_payments(student.id, 2027).months[0]
+        self.assertEqual(len(january.weeks), 1)
+        row = january.weeks[0]
+        self.assertEqual(row.id, original.id)
+        self.assertEqual(row.billing_year, 2026)
+        self.assertEqual(row.billing_month, "December")
+        self.assertTrue(row.paid)
+        self.assertEqual(row.amount, 22)
+        self.assertEqual(row.notes, "Already paid")
+        self.assertEqual(january.paid_due_count, int(row.due))
+        self.assertFalse(any(month.weeks for month in payments.list_payments(student.id, 2026).months))
+        updated = payments.upsert_payment(
+            student.id, row.billing_year, row.billing_month, row.week,
+            PaymentUpdate(paid=False, amount=22, notes="Updated through display row"),
+        )
+        self.assertEqual(updated.id, original.id)
+        self.assertFalse(updated.paid)
+        with database.get_connection() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM payments WHERE student_id = ?", (student.id,)).fetchone()[0], 1)
+
+    def test_two_lessons_across_month_boundary_do_not_duplicate_weekly_tuition(self):
+        student = students.create_student(StudentCreate(name="Two lessons", rate=15))
+        for day in (date(2026, 11, 30), date(2026, 12, 1)):
+            lessons.create_lesson(student.id, LessonCreate(date=day, taught="Scales"))
+        dashboard = payments.list_payments(student.id, 2026)
+        weeks = [week for month in dashboard.months for week in month.weeks]
+        self.assertEqual(len(weeks), 1)
+        self.assertEqual(weeks[0].lesson_dates, [date(2026, 11, 30), date(2026, 12, 1)])
+        self.assertEqual(len(dashboard.months[10].weeks), 1)
+        self.assertEqual(dashboard.months[11].weeks, [])
 
     def test_matching_completed_lesson_copies_and_consumes_plan(self):
         lesson_date = date(2026, 7, 20)

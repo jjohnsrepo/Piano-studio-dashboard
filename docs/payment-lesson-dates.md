@@ -1,12 +1,12 @@
 # Payment dashboard lesson dates
 
-The payment dashboard uses Monday–Sunday billing weeks, assigned to the month containing Monday. A Saturday December 12, 2026 lesson appears in December Week 1 (December 7–13); a December 1 lesson appears in November Week 5 (November 30–December 6). These records are not missing.
+The payment dashboard groups weekly tuition under the month/year of its first explicit lesson date, rather than the month containing the billing week's Monday. A December 1 lesson now displays under December even though its billing week starts November 30. January lessons with a December Monday appear under the correct calendar year too. The year selector uses the calendar year.
 
-Payment week responses now include `lesson_dates`, taken from completed lessons and the explicit active plan. The dashboard displays these dates alongside the existing week label. PUT responses retain the same dates so marking a payment does not hide its lesson label. Existing week IDs, monthly grouping, amounts and paid flags are unchanged. No database migration is needed.
+Storage and payment updates still use the original Monday-based billing identity. Each API row includes `billing_year` and `billing_month`, and the frontend uses these fields when editing payments rather than the display month. `week_start` is the unique display/update identity; week numbers alone can collide after grouping. No migration, duplicate charge or change to existing paid flags/amounts is needed. Payment PUT responses include lesson dates so updating a row preserves its date display.
 
-Verified on December 14, 2026: the live API already returns Bella’s December 12 tuition as unpaid, payment ID `50b3175f-44e4-4456-800a-7c4b8e0a5c32`. The UI previously lacked the actual lesson date.
+When multiple explicit lessons share a billing week across two months, the one weekly tuition row is shown once under the earliest lesson's month, with all dates visible. Payment-only historical rows retain their original billing month. Travel fees remain calendar-month records and are unchanged. MCP weekly billing semantics are unchanged.
 
-Validation: all 39 backend tests passed, frontend lint passed, production build passed using HP’s existing Node 24 and Vite config runner. Browser interaction remains unverified.
+Read-only validation against Bella's live 2026 data preserves every weekly payment record/value while moving December 1 beside December 12 in December. Regression tests cover HTTP date responses and updates, cross-year paid-record preservation, and multiple lessons across a boundary without duplicate weekly tuition. Browser interaction remains to be verified after owner deployment.
 
 ## Owner deployment on HP
 
@@ -24,4 +24,4 @@ sudo systemctl restart piano-dashboard.service
 curl --fail http://127.0.0.1:8001/api/health
 ```
 
-Use the already installed Node 24; HP's default Node 18 cannot build the current Vite version. No new dependencies or database migration are required. This patch changes backend response fields as well as the frontend, so restart the web service after rebuilding; no tunnel changes are required. Do not replace production data with a staging database. Verify Bella's December payment row displays `Lesson: Dec 12, 2026`, remains unpaid at $22, and December 1 appears beside its November 30–December 6 billing week. Browser interaction remains to be checked after owner deployment.
+Use the already installed Node 24; HP's default Node 18 cannot build the current Vite version. No new dependencies or database migration are required. This patch changes backend response fields as well as the frontend, so restart the web service after rebuilding; no tunnel changes are required. Do not replace production data with a staging database. Verify Bella's December payment row displays `Lesson: Dec 12, 2026`, remains unpaid at $22, and both December 1 and December 12 appear under December. Browser interaction remains to be checked after owner deployment.

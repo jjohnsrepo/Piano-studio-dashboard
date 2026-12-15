@@ -6,7 +6,7 @@ import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import Textarea from '../components/ui/Textarea'
 import Card from '../components/ui/Card'
-import { billingYearForDate, formatDate, mondayOfWeekISO } from '../lib/constants'
+import { formatDate, mondayOfWeekISO } from '../lib/constants'
 import { useStudent } from '../hooks/useStudents'
 import ArchivedStudentBanner from '../components/students/ArchivedStudentBanner'
 
@@ -255,7 +255,7 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
     if (!isEditable) return
     const newPaid = !week.paid
     try {
-      const updated = await paymentsApi.update(studentId, year, month, week.week, {
+      const updated = await paymentsApi.update(studentId, week.billing_year ?? year, week.billing_month ?? month, week.week, {
         paid: newPaid,
         paid_date: newPaid ? (paidDate || asOfDate) : null,
         amount: amount !== '' ? parseFloat(amount) : (defaultAmount != null ? defaultAmount : null),
@@ -272,7 +272,7 @@ function PaymentWeekRow({ week, month, studentId, year, onUpdate, defaultAmount,
     if (!isEditable) return
     setSaving(true)
     try {
-      const updated = await paymentsApi.update(studentId, year, month, week.week, {
+      const updated = await paymentsApi.update(studentId, week.billing_year ?? year, week.billing_month ?? month, week.week, {
         paid: week.paid,
         paid_date: paidDate || null,
         amount: amount !== '' ? parseFloat(amount) : null,
@@ -468,7 +468,7 @@ export default function PaymentDashboardPage() {
   const [asOfDate, setAsOfDate] = useState(null)
   const currentDate = asOfDate ? new Date(`${asOfDate}T12:00:00`) : new Date()
   const currentWeekStart = mondayOfWeekISO(currentDate)
-  const currentBillingYear = billingYearForDate(currentDate)
+  const currentBillingYear = currentDate.getFullYear()
   const [year, setYear] = useState(currentBillingYear)
   const [months, setMonths] = useState([])
   const [loading, setLoading] = useState(true)
@@ -517,7 +517,7 @@ export default function PaymentDashboardPage() {
       prev.map((month) => {
         if (month.month !== monthName) return month
         const weeks = month.weeks.map((week) =>
-          week.week === updatedWeek.week ? updatedWeek : week
+          week.week_start === updatedWeek.week_start ? { ...updatedWeek, label: week.label } : week
         )
         const paid_due_count = weeks.filter((week) => week.due && week.paid).length
         return { ...month, weeks, paid_due_count }

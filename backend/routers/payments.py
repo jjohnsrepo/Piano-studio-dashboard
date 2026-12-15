@@ -26,8 +26,11 @@ def row_to_week(
     row, week_meta: dict, lesson_week: bool = True, due: bool = False,
     lesson_dates: list[date] | None = None,
 ) -> PaymentWeekResponse:
+    week_start = date.fromisoformat(week_meta["week_start"])
+    billing = {"billing_year": week_start.year, "billing_month": MONTHS[week_start.month - 1]}
     if row is None:
         return PaymentWeekResponse(
+            **billing,
             id=None,
             week=week_meta["week"],
             week_start=week_meta["week_start"],
@@ -42,6 +45,7 @@ def row_to_week(
             upcoming=lesson_week and not due,
         )
     return PaymentWeekResponse(
+        **billing,
         id=row["id"],
         week=row["week"],
         week_start=week_meta["week_start"],
@@ -126,8 +130,8 @@ def list_payments(student_id: str, year: int = Query(...)):
         default_travel_fee = student["travel_fee_amount"]
 
         rows = conn.execute(
-            "SELECT * FROM payments WHERE student_id = ? AND year = ?",
-            (student_id, year),
+            "SELECT * FROM payments WHERE student_id = ? AND year IN (?, ?)",
+            (student_id, year - 1, year),
         ).fetchall()
 
         travel_rows = []
@@ -138,33 +142,39 @@ def list_payments(student_id: str, year: int = Query(...)):
             ).fetchall()
 
         by_week_start = {r["week_start"]: r for r in rows if r["week_start"]}
-        by_legacy = {(r["month"], r["week"]): r for r in rows if not r["week_start"]}
+        by_legacy = {(r["year"], r["month"], r["week"]): r for r in rows if not r["week_start"]}
         travel_by_month = {r["month"]: r for r in travel_rows}
         result = []
+        displayed_weeks = {month: [] for month in MONTHS}
 
-        for month in MONTHS:
-            week_defs = weeks_for_month(year, month)
-            weeks = []
-            for week_def in week_defs:
+        # Include December's boundary week for lessons in early January.
+        # Storage and PUT keys remain based on the original Monday, not the display month.
+        billing_months = [(year - 1, "December")] + [(year, month) for month in MONTHS]
+        for billing_year, billing_month in billing_months:
+            for week_def in weeks_for_month(billing_year, billing_month):
                 row = by_week_start.get(week_def["week_start"])
                 if row is None:
-                    row = by_legacy.get((month, week_def["week"]))
+                    row = by_legacy.get((billing_year, billing_month, week_def["week"]))
                 week_start = date.fromisoformat(week_def["week_start"])
-                lesson_dates = explicit_lesson_dates_for_week(
-                    conn, student_id, week_start
-                )
+                lesson_dates = explicit_lesson_dates_for_week(conn, student_id, week_start)
                 if not lesson_dates and row is None:
                     continue
+                # One tuition row per week, even if two lessons straddle a month.
+                display_date = min(lesson_dates) if lesson_dates else week_start
+                if display_date.year != year:
+                    continue
+                due = (
+                    min(lesson_dates) <= as_of_date
+                    if lesson_dates else bool(row["paid"])
+                    or date.fromisoformat(week_def["week_end"]) < as_of_date
+                )
+                display_meta = {**week_def, "label": "Billing week " + week_def["label"].split(" (", 1)[1][:-1]}
+                displayed_weeks[MONTHS[display_date.month - 1]].append(
+                    row_to_week(row, display_meta, True, due, lesson_dates)
+                )
 
-                lesson_week = True
-                if lesson_dates:
-                    due = min(lesson_dates) <= as_of_date
-                else:
-                    due = bool(row["paid"]) or date.fromisoformat(
-                        week_def["week_end"]
-                    ) < as_of_date
-                weeks.append(row_to_week(row, week_def, lesson_week, due, lesson_dates))
-
+        for month in MONTHS:
+            weeks = displayed_weeks[month]
             due_weeks = [week for week in weeks if week.due]
             travel_fee = (
                 row_to_travel_fee(
